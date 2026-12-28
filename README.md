@@ -32,3 +32,14 @@ uv run pytest
 cd backend
 uv run ruff check .
 ```
+
+### Format
+
+```bash
+cd backend
+uv run ruff format --check .
+```
+
+## CI
+
+GitHub Actions runs [`.github/workflows/backend-ci.yml`](.github/workflows/backend-ci.yml) on pushes to `main` and on all pull requests. It installs `uv`, syncs dependencies with `uv sync --locked`, checks lint and formatting with `ruff`, and runs `pytest` inside `backend/` with read-only `contents: read` permissions.
