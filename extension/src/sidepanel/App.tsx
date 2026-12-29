@@ -102,6 +102,21 @@ async function queryActiveTab(): Promise<chrome.tabs.Tab | undefined> {
   if (typeof chrome === "undefined" || !chrome.tabs?.query) {
     return undefined;
   }
+
+  if (import.meta.env.MODE === "e2e") {
+    const rawId = new URLSearchParams(window.location.search).get(
+      "e2eTargetTabId",
+    );
+    if (rawId !== null) {
+      const targetId = Number.parseInt(rawId, 10);
+      if (Number.isFinite(targetId)) {
+        const allTabs = await chrome.tabs.query({});
+        const match = allTabs.find((tab) => tab.id === targetId);
+        if (match) return match;
+      }
+    }
+  }
+
   const [activeTab] = await chrome.tabs.query({
     active: true,
     currentWindow: true,
@@ -426,6 +441,12 @@ export default function App() {
     if (typeof chrome === "undefined" || !chrome.tabs) return;
 
     const handleActivated = (activeInfo: { tabId: number }) => {
+      if (import.meta.env.MODE === "e2e") {
+        const rawId = new URLSearchParams(window.location.search).get(
+          "e2eTargetTabId",
+        );
+        if (rawId !== null) return;
+      }
       if (activeInfo.tabId !== activeTabIdRef.current) {
         resetConversation();
         void refreshFields();

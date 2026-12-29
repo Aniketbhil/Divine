@@ -1,9 +1,9 @@
 import { defineConfig } from "vite";
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   publicDir: false,
   build: {
-    outDir: "dist",
+    outDir: mode === "e2e" ? "dist-e2e" : "dist",
     emptyOutDir: false,
     lib: {
       entry: "src/content/index.ts",
@@ -12,4 +12,4 @@ export default defineConfig({
       fileName: () => "content.js",
     },
   },
-});
+}));

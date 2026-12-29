@@ -1,0 +1,17 @@
+{
+  "name": "divine-e2e",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Playwright end-to-end tests for Divine.",
+  "scripts": {
+    "pretest": "npm --prefix ../extension run build:e2e",
+    "test": "playwright test"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "@playwright/test": "^1.66.1"
+  }
+}
