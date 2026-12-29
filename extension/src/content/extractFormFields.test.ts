@@ -70,6 +70,7 @@ describe("extractFormFields", () => {
       required: true,
       options: [],
       disabled: false,
+      hasValue: false,
       constraints: { maxlength: 100 },
     });
 
@@ -94,6 +95,7 @@ describe("extractFormFields", () => {
         { value: "Male", label: "Male" },
       ],
       disabled: false,
+      hasValue: false,
       constraints: {},
     });
 
@@ -111,6 +113,7 @@ describe("extractFormFields", () => {
       required: true,
       options: [],
       disabled: true,
+      hasValue: false,
       constraints: {},
     });
   });
@@ -227,5 +230,55 @@ describe("extractFormFields", () => {
     const serialized = JSON.stringify(extractFormFields(doc));
     expect(serialized).not.toContain("SECRET_NAME_VALUE");
     expect(serialized).not.toContain("SECRET_BIO_VALUE");
+  });
+
+  it("sets hasValue based on non-empty valid values without leaking the values", () => {
+    const doc = parseHtml(`
+      <form>
+        <label for="email-ok">Valid email</label>
+        <input type="email" id="email-ok" name="email_ok" required />
+
+        <label for="email-bad">Invalid email</label>
+        <input type="email" id="email-bad" name="email_bad" required />
+
+        <fieldset>
+          <legend>Gender</legend>
+          <label><input type="radio" id="g-f" name="gender" value="Female" required /> Female</label>
+          <label><input type="radio" id="g-m" name="gender" value="Male" required /> Male</label>
+        </fieldset>
+
+        <label for="hostel">Hostel</label>
+        <input type="checkbox" id="hostel" name="hostel" />
+
+        <label for="state">State</label>
+        <select id="state" name="state" required>
+          <option value="">Select</option>
+          <option value="Maharashtra">Maharashtra</option>
+        </select>
+      </form>
+    `);
+
+    const emailOk = doc.getElementById("email-ok") as HTMLInputElement;
+    const emailBad = doc.getElementById("email-bad") as HTMLInputElement;
+    const radioMale = doc.getElementById("g-m") as HTMLInputElement;
+    const hostel = doc.getElementById("hostel") as HTMLInputElement;
+    const state = doc.getElementById("state") as HTMLSelectElement;
+
+    emailOk.value = "aarav@example.edu";
+    emailBad.value = "not-an-email";
+    radioMale.checked = true;
+    hostel.checked = true;
+    state.value = "Maharashtra";
+
+    const fields = extractFormFields(doc);
+    expect(fields.find((f) => f.id === "email-ok")?.hasValue).toBe(true);
+    expect(fields.find((f) => f.id === "email-bad")?.hasValue).toBe(false);
+    expect(fields.find((f) => f.name === "gender")?.hasValue).toBe(true);
+    expect(fields.find((f) => f.id === "hostel")?.hasValue).toBe(true);
+    expect(fields.find((f) => f.id === "state")?.hasValue).toBe(true);
+
+    const serialized = JSON.stringify(fields);
+    expect(serialized).not.toContain("aarav@example.edu");
+    expect(serialized).not.toContain("not-an-email");
   });
 });

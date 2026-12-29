@@ -10,6 +10,10 @@ from app.validation import find_sensitive_field_ids, process_model_answers
 
 app = FastAPI(title="Divine Backend")
 
+COMPLETION_MESSAGE = (
+    "All required fields are filled. Please review and submit the form yourself."
+)
+
 
 def get_groq_client(
     settings: Annotated[Settings, Depends(get_settings)],
@@ -42,6 +46,21 @@ def interview_turn(
             status_code=400,
             detail="Refusing sensitive field(s) in request.",
         )
+
+    if not request.user_message.strip():
+        _, _, already_done = process_model_answers(
+            fields=request.fields,
+            existing_answers=request.answers,
+            candidate_answers=[],
+            min_confidence=settings.min_answer_confidence,
+        )
+        if already_done:
+            return InterviewTurnResponse(
+                answers=[],
+                assistant_message=COMPLETION_MESSAGE,
+                missing_required=[],
+                done=True,
+            )
 
     try:
         model_reply = call_groq_interview(client, settings, request)

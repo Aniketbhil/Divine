@@ -29,6 +29,7 @@ class FormField(BaseModel):
     required: bool = False
     options: list[FieldOption] = Field(default_factory=list)
     disabled: bool = False
+    hasValue: bool = False
     constraints: FieldConstraints = Field(default_factory=FieldConstraints)
 
 

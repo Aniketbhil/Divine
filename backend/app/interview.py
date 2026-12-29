@@ -53,6 +53,9 @@ Rules:
 - Never invent, guess, or assume values the user did not explicitly state.
 - Accept corrections if the user updates a previously collected answer.
 - Never ask for passwords, OTPs, payment card details, or government IDs.
+- Fields with hasValue: true already have a valid value entered on the page. Treat them as already answered, do not ask for them, and count them as complete.
+- If the user explicitly asks to change a field that already has hasValue: true, still extract the new value with high confidence so the extension can update it if Divine filled it, and briefly note that if they typed it themselves they should edit it directly in the form.
+- If the user says they already typed or filled a field, check its hasValue in form_fields. If hasValue is false, tell them it still looks empty or invalid and ask them to check it.
 - Only include answers clearly provided or corrected in the latest user message, using the exact field_id from the provided schema and an honest confidence score from 0.0 to 1.0.
 - For select and radio fields, use one of the provided option values exactly.
 - If the latest user message is empty (first turn), return an empty answers list and greet briefly while asking for the first missing required field.
@@ -74,16 +77,19 @@ def build_user_payload(request: InterviewTurnRequest) -> str:
             "type": field.type,
             "required": field.required,
             "disabled": field.disabled,
+            "hasValue": field.hasValue,
             "options": [opt.model_dump() for opt in field.options],
             "constraints": field.constraints.model_dump(exclude_none=True),
         }
         for field in request.fields
     ]
 
-    # Only include field IDs (never raw user answer values) in the untrusted context?
-    # Note: the LLM needs to know which fields are already collected to avoid re-asking,
-    # and does not need the prior sensitive values beyond field_id.
-    collected_field_ids = [ans.field_id for ans in request.answers]
+    collected_field_ids = list(
+        dict.fromkeys(
+            [ans.field_id for ans in request.answers]
+            + [canonical_field_id(field) for field in request.fields if field.hasValue]
+        )
+    )
     history_data = [
         {"role": msg.role, "content": msg.content} for msg in request.history
     ]

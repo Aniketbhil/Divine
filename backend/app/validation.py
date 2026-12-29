@@ -94,6 +94,9 @@ def validate_answer_value(
     field: FormField,
     raw_value: str | bool,
 ) -> tuple[bool, str | bool]:
+    if field.disabled:
+        return False, ""
+
     field_type = field.type.lower().strip()
 
     if field_type == "checkbox":
@@ -114,10 +117,13 @@ def validate_answer_value(
         return False, ""
 
     if field_type in {"select", "radio"}:
-        if not field.options:
+        real_options = [
+            option for option in field.options if option.value.strip() != ""
+        ]
+        if not real_options:
             return False, ""
         target = re.sub(r"\s+", " ", value).lower()
-        for option in field.options:
+        for option in real_options:
             opt_value = re.sub(r"\s+", " ", option.value).strip().lower()
             opt_label = re.sub(r"\s+", " ", option.label).strip().lower()
             if target == opt_value or target == opt_label:
@@ -222,7 +228,7 @@ def process_model_answers(
     missing_required = [
         cid
         for cid, field in fields_by_id.items()
-        if field.required and cid not in merged_values
+        if field.required and not field.hasValue and cid not in merged_values
     ]
     done = len(missing_required) == 0
     return list(accepted.values()), missing_required, done

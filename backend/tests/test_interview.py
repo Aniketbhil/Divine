@@ -360,3 +360,225 @@ def test_handles_timeout_rate_limit_and_invalid_reply_without_logging_user_data(
         assert "PRIVATE_ANSWER_XYZ" not in caplog.text
         assert "PRIVATE_MESSAGE_ABC" not in caplog.text
         assert "test-fake-key" not in response.text
+
+
+def test_rejects_disabled_field_and_optionless_select_and_keeps_done_false() -> None:
+    fields = [
+        {
+            "id": "state",
+            "name": "state",
+            "label": "State",
+            "type": "select",
+            "required": True,
+            "options": [{"value": "Maharashtra", "label": "Maharashtra"}],
+            "disabled": False,
+            "constraints": {},
+        },
+        {
+            "id": "city",
+            "name": "city",
+            "label": "City",
+            "type": "select",
+            "required": True,
+            "options": [],
+            "disabled": True,
+            "constraints": {},
+        },
+        {
+            "id": "campus",
+            "name": "campus",
+            "label": "Campus",
+            "type": "select",
+            "required": True,
+            "options": [{"value": "", "label": "Choose campus"}],
+            "disabled": False,
+            "constraints": {},
+        },
+    ]
+
+    fake = FakeGroqClient(
+        reply={
+            "answers": [
+                {"field_id": "state", "value": "Maharashtra", "confidence": 0.99},
+                {"field_id": "city", "value": "Pune", "confidence": 0.99},
+                {"field_id": "campus", "value": "Choose campus", "confidence": 0.99},
+            ],
+            "assistant_message": "Got your state.",
+        }
+    )
+    client = make_client(fake)
+
+    response = client.post(
+        "/interview/turn",
+        json={
+            "fields": fields,
+            "answers": [{"field_id": "city", "value": "Mumbai"}],
+            "history": [],
+            "user_message": "Maharashtra, Pune, Choose campus",
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["answers"] == [
+        {"field_id": "state", "value": "Maharashtra", "confidence": 0.99}
+    ]
+    assert body["missing_required"] == ["city", "campus"]
+    assert body["done"] is False
+
+
+def test_treats_has_value_true_as_answered_and_false_as_missing() -> None:
+    fields = [
+        {
+            "id": "email",
+            "name": "email",
+            "label": "Email",
+            "type": "email",
+            "required": True,
+            "options": [],
+            "disabled": False,
+            "hasValue": True,
+            "constraints": {},
+        },
+        {
+            "id": "phone",
+            "name": "phone",
+            "label": "Phone",
+            "type": "tel",
+            "required": True,
+            "options": [],
+            "disabled": False,
+            "hasValue": False,
+            "constraints": {"pattern": "[0-9]{10}"},
+        },
+    ]
+
+    fake = FakeGroqClient(
+        reply={
+            "answers": [],
+            "assistant_message": "Your phone still looks empty or invalid. Please check it.",
+        }
+    )
+    client = make_client(fake)
+
+    response = client.post(
+        "/interview/turn",
+        json={
+            "fields": fields,
+            "answers": [],
+            "history": [],
+            "user_message": "I already typed my phone.",
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["missing_required"] == ["phone"]
+    assert body["done"] is False
+
+    sent_payload = json.loads(fake.calls[0]["messages"][1]["content"])
+    assert "email" in sent_payload["already_collected_field_ids"]
+    assert "phone" not in sent_payload["already_collected_field_ids"]
+    system_prompt = fake.calls[0]["messages"][0]["content"]
+    assert "hasValue: true" in system_prompt
+    assert "hasValue is false" in system_prompt
+
+
+def test_empty_user_message_when_all_required_filled_skips_groq() -> None:
+    fields = [
+        {
+            "id": "email",
+            "name": "email",
+            "label": "Email",
+            "type": "email",
+            "required": True,
+            "options": [],
+            "disabled": False,
+            "hasValue": True,
+            "constraints": {},
+        },
+        {
+            "id": "state",
+            "name": "state",
+            "label": "State",
+            "type": "select",
+            "required": True,
+            "options": [{"value": "Maharashtra", "label": "Maharashtra"}],
+            "disabled": False,
+            "hasValue": False,
+            "constraints": {},
+        },
+    ]
+
+    fake = FakeGroqClient(reply={"answers": [], "assistant_message": "Should not run"})
+    client = make_client(fake)
+
+    response = client.post(
+        "/interview/turn",
+        json={
+            "fields": fields,
+            "answers": [{"field_id": "state", "value": "Maharashtra"}],
+            "history": [],
+            "user_message": "   ",
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body == {
+        "answers": [],
+        "assistant_message": "All required fields are filled. Please review and submit the form yourself.",
+        "missing_required": [],
+        "done": True,
+    }
+    assert fake.calls == []
+
+
+def test_empty_user_message_with_unfilled_disabled_required_field_still_calls_groq() -> (
+    None
+):
+    fields = [
+        {
+            "id": "email",
+            "name": "email",
+            "label": "Email",
+            "type": "email",
+            "required": True,
+            "options": [],
+            "disabled": False,
+            "hasValue": True,
+            "constraints": {},
+        },
+        {
+            "id": "city",
+            "name": "city",
+            "label": "City",
+            "type": "select",
+            "required": True,
+            "options": [],
+            "disabled": True,
+            "hasValue": False,
+            "constraints": {},
+        },
+    ]
+
+    fake = FakeGroqClient(
+        reply={"answers": [], "assistant_message": "Please pick your state first."}
+    )
+    client = make_client(fake)
+
+    response = client.post(
+        "/interview/turn",
+        json={
+            "fields": fields,
+            "answers": [],
+            "history": [],
+            "user_message": "",
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["done"] is False
+    assert body["missing_required"] == ["city"]
+    assert len(fake.calls) == 1

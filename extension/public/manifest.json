@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "description": "Stop filling forms. Start having conversations.",
   "permissions": ["sidePanel"],
+  "host_permissions": ["http://localhost:8000/*"],
   "action": {
     "default_title": "Open Divine"
   },

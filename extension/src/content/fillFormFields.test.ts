@@ -1,5 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
-import { fillFormFields } from "./fillFormFields";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fillFormFields, resetDefaultFillTracker } from "./fillFormFields";
+
+beforeEach(() => {
+  resetDefaultFillTracker();
+});
 
 function attachToBody(html: string): HTMLFormElement {
   document.body.innerHTML = html;
@@ -312,5 +316,69 @@ describe("fillFormFields", () => {
     expect(requestSubmitSpy).not.toHaveBeenCalled();
     expect(clickSpy).not.toHaveBeenCalled();
     expect(submitEventSpy).not.toHaveBeenCalled();
+  });
+
+  it("allows corrections only on fields Divine filled that the user has not edited since", async () => {
+    attachToBody(`
+      <form>
+        <input type="text" id="name" name="full_name" />
+        <select id="state" name="state">
+          <option value="">Select</option>
+          <option value="Maharashtra">Maharashtra</option>
+          <option value="Karnataka">Karnataka</option>
+        </select>
+        <fieldset>
+          <legend>Gender</legend>
+          <label><input type="radio" id="g-f" name="gender" value="Female" /> Female</label>
+          <label><input type="radio" id="g-m" name="gender" value="Male" /> Male</label>
+        </fieldset>
+        <input type="checkbox" id="hostel" name="hostel" />
+      </form>
+    `);
+
+    const nameEl = document.getElementById("name") as HTMLInputElement;
+    const stateEl = document.getElementById("state") as HTMLSelectElement;
+    const gf = document.getElementById("g-f") as HTMLInputElement;
+    const gm = document.getElementById("g-m") as HTMLInputElement;
+    const hostel = document.getElementById("hostel") as HTMLInputElement;
+
+    // First fill by Divine
+    const initial = await fillFormFields(
+      [
+        { fieldId: "name", value: "Aarav" },
+        { fieldId: "state", value: "Maharashtra" },
+        { fieldId: "gender", value: "Male" },
+        { fieldId: "hostel", value: true },
+      ],
+      document,
+    );
+    expect(initial.every((r) => r.status === "filled")).toBe(true);
+
+    // User manually edits name -> must NOT be overwritten
+    nameEl.value = "User Edited";
+    nameEl.dispatchEvent(new Event("input", { bubbles: true }));
+
+    // Divine corrects all four; only unedited Divine-filled fields should update
+    const corrected = await fillFormFields(
+      [
+        { fieldId: "name", value: "Arjun" },
+        { fieldId: "state", value: "Karnataka" },
+        { fieldId: "gender", value: "Female" },
+        { fieldId: "hostel", value: false },
+      ],
+      document,
+    );
+
+    expect(corrected).toEqual([
+      { fieldId: "name", status: "skipped", reason: "Already has a value" },
+      { fieldId: "state", status: "filled" },
+      { fieldId: "gender", status: "filled" },
+      { fieldId: "hostel", status: "filled" },
+    ]);
+    expect(nameEl.value).toBe("User Edited");
+    expect(stateEl.value).toBe("Karnataka");
+    expect(gf.checked).toBe(true);
+    expect(gm.checked).toBe(false);
+    expect(hostel.checked).toBe(false);
   });
 });

@@ -18,6 +18,7 @@ export interface FormField {
   required: boolean;
   options: FieldOption[];
   disabled: boolean;
+  hasValue: boolean;
   constraints: FieldConstraints;
 }
 

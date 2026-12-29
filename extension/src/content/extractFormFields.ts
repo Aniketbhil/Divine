@@ -226,6 +226,23 @@ export function getInputType(el: HTMLInputElement): string {
   return (el.getAttribute("type") ?? "text").toLowerCase().trim() || "text";
 }
 
+function controlHasValidValue(el: FormControl): boolean {
+  if (el instanceof HTMLInputElement && getInputType(el) === "checkbox") {
+    return el.checked && el.checkValidity();
+  }
+  if (el instanceof HTMLSelectElement) {
+    return el.value !== "" && el.checkValidity();
+  }
+  return el.value.trim() !== "" && el.checkValidity();
+}
+
+function radioGroupHasValidValue(radios: HTMLInputElement[]): boolean {
+  return (
+    radios.some((radio) => radio.checked) &&
+    radios.every((radio) => radio.checkValidity())
+  );
+}
+
 function extractFormControls(form: HTMLFormElement, doc: Document): FormField[] {
   const fields: FormField[] = [];
   const handledRadioGroups = new Set<string>();
@@ -285,6 +302,7 @@ function extractFormControls(form: HTMLFormElement, doc: Document): FormField[] 
           required: groupRadios.some((radio) => radio.required),
           options,
           disabled: groupRadios.every((radio) => radio.disabled),
+          hasValue: radioGroupHasValidValue(groupRadios),
           constraints: {},
         });
         continue;
@@ -311,6 +329,7 @@ function extractFormControls(form: HTMLFormElement, doc: Document): FormField[] 
         required: el.required,
         options: [],
         disabled: el.disabled,
+        hasValue: controlHasValidValue(el),
         constraints: extractConstraints(el),
       });
       continue;
@@ -338,6 +357,7 @@ function extractFormControls(form: HTMLFormElement, doc: Document): FormField[] 
       required: el.required,
       options: el instanceof HTMLSelectElement ? extractSelectOptions(el) : [],
       disabled: el.disabled,
+      hasValue: controlHasValidValue(el),
       constraints: extractConstraints(el),
     });
   }
