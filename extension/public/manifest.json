@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Divine",
+  "version": "0.1.0",
+  "description": "Stop filling forms. Start having conversations.",
+  "permissions": ["sidePanel"],
+  "action": {
+    "default_title": "Open Divine"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  }
+}

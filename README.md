@@ -5,7 +5,7 @@ A Chrome extension that fills web forms through conversation.
 ## Structure
 
 - `backend/` — FastAPI backend managed with `uv`
-- `extension/` — Chrome extension (placeholder)
+- `extension/` — Chrome extension (Manifest V3, React, TypeScript, Vite)
 - `test-site/` — Local university admission test form
 
 ## Backend
@@ -38,6 +38,38 @@ uv run ruff check .
 ```bash
 cd backend
 uv run ruff format --check .
+```
+
+## Extension
+
+### Install
+
+```bash
+cd extension
+npm install
+```
+
+### Build
+
+```bash
+cd extension
+npm run build
+```
+
+This outputs the loadable extension to `extension/dist`.
+
+To load it in Chrome:
+1. Open `chrome://extensions`.
+2. Enable **Developer mode**.
+3. Click **Load unpacked** and select `extension/dist`.
+
+### Typecheck, Lint, and Test
+
+```bash
+cd extension
+npm run typecheck
+npm run lint
+npm run test
 ```
 
 ## Test Site
