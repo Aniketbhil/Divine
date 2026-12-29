@@ -4,7 +4,7 @@ import type {
   FormField,
 } from "../shared/messages";
 
-const EXCLUDED_INPUT_TYPES = new Set([
+export const EXCLUDED_INPUT_TYPES = new Set([
   "hidden",
   "submit",
   "button",
@@ -83,7 +83,7 @@ function isSensitiveText(text: string): boolean {
   return SENSITIVE_PATTERNS.some((pattern) => pattern.test(normalized));
 }
 
-function isSensitiveField(info: {
+export function isSensitiveField(info: {
   type: string;
   autocomplete: string | null;
   name: string;
@@ -132,7 +132,7 @@ function getAriaLabelledByText(el: Element, doc: Document): string {
   return parts.join(" ");
 }
 
-function resolveLabel(el: FormControl, doc: Document): string {
+export function resolveLabel(el: FormControl, doc: Document): string {
   const fromLabelTag = getLabelFromElement(el, doc);
   if (fromLabelTag) return fromLabelTag;
 
@@ -150,7 +150,7 @@ function resolveLabel(el: FormControl, doc: Document): string {
   return "";
 }
 
-function resolveRadioGroupLabel(
+export function resolveRadioGroupLabel(
   radios: HTMLInputElement[],
   doc: Document,
 ): string {
@@ -222,7 +222,7 @@ function extractSelectOptions(select: HTMLSelectElement): FieldOption[] {
   return options;
 }
 
-function getInputType(el: HTMLInputElement): string {
+export function getInputType(el: HTMLInputElement): string {
   return (el.getAttribute("type") ?? "text").toLowerCase().trim() || "text";
 }
 
