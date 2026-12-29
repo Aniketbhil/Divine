@@ -1,1 +1,1 @@
-{"root":["./src/background.ts","./src/vite-env.d.ts","./src/sidepanel/App.test.tsx","./src/sidepanel/App.tsx","./src/sidepanel/main.tsx","./src/test/setup.ts"],"version":"6.0.3"}
+{"root":["./src/background.ts","./src/vite-env.d.ts","./src/content/extractFormFields.test.ts","./src/content/extractFormFields.ts","./src/content/index.ts","./src/shared/messages.ts","./src/sidepanel/App.test.tsx","./src/sidepanel/App.tsx","./src/sidepanel/main.tsx","./src/test/setup.ts"],"version":"6.0.3"}
