@@ -6,7 +6,7 @@ A Chrome extension that fills web forms through conversation.
 
 - `backend/` — FastAPI backend managed with `uv`
 - `extension/` — Chrome extension (placeholder)
-- `test-site/` — Local test forms (placeholder)
+- `test-site/` — Local university admission test form
 
 ## Backend
 
@@ -39,6 +39,16 @@ uv run ruff check .
 cd backend
 uv run ruff format --check .
 ```
+
+## Test Site
+
+Serve the local university admission form with Python:
+
+```bash
+python3 -m http.server 8080 --directory test-site
+```
+
+Open `http://127.0.0.1:8080` in your browser.
 
 ## CI
 
