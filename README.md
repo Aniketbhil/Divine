@@ -84,4 +84,7 @@ Open `http://127.0.0.1:8080` in your browser.
 
 ## CI
 
-GitHub Actions runs [`.github/workflows/backend-ci.yml`](.github/workflows/backend-ci.yml) on pushes to `main` and on all pull requests. It installs `uv`, syncs dependencies with `uv sync --locked`, checks lint and formatting with `ruff`, and runs `pytest` inside `backend/` with read-only `contents: read` permissions.
+Both workflows run on pushes to `main` and on all pull requests with read-only `contents: read` permissions:
+
+- [`.github/workflows/backend-ci.yml`](.github/workflows/backend-ci.yml) — installs `uv`, runs `uv sync --locked`, `uv run ruff check .`, `uv run ruff format --check .`, and `uv run pytest` inside `backend/`.
+- [`.github/workflows/extension-ci.yml`](.github/workflows/extension-ci.yml) — sets up Node from `extension/.nvmrc` with npm caching on `extension/package-lock.json`, runs `npm ci`, `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` inside `extension/`, and uploads `extension/dist` as the `divine-extension` artifact (failing if empty).
