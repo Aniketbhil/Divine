@@ -61,6 +61,14 @@ Rules:
 - If the latest user message is empty (first turn), return an empty answers list and greet briefly while asking for the first missing required field.
 - When all required fields are collected, thank the user briefly and remind them to review and submit the form themselves."""
 
+VOICE_PROMPT_ADDENDUM = """
+
+Voice rules (this reply will be spoken aloud):
+- Keep replies very short: one or two brief sentences, ending every sentence with punctuation.
+- Ask only one short question at a time.
+- Do not read long option lists aloud; if a field has more than three options, tell the user to pick one on screen.
+- When you capture or update a name, email address, or phone number, read it back briefly so the user can confirm it."""
+
 
 class InterviewUpstreamError(Exception):
     def __init__(self, status_code: int, detail: str) -> None:
@@ -107,9 +115,14 @@ def call_groq_interview(
     client: Any,
     settings: Settings,
     request: InterviewTurnRequest,
+    *,
+    voice_mode: bool = False,
 ) -> ModelInterviewReply:
+    system_prompt = (
+        f"{SYSTEM_PROMPT}{VOICE_PROMPT_ADDENDUM}" if voice_mode else SYSTEM_PROMPT
+    )
     messages = [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt},
         {"role": "user", "content": build_user_payload(request)},
     ]
 

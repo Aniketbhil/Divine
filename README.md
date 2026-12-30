@@ -41,14 +41,16 @@ cd backend
 uv run ruff format --check .
 ```
 
-### Voqalize Echo Brain
+### Voqalize Voice Brain
 
-Set `VOQALIZE_AGENT_SECRET` and `VOQALIZE_CORTEX_URL` in `backend/.env` (see `backend/.env.example`), then run:
+Set `GROQ_API_KEY`, `VOQALIZE_AGENT_SECRET`, and `VOQALIZE_CORTEX_URL` in `backend/.env` (see `backend/.env.example`). Optionally set `VOICE_SAMPLE_FORM=true` for Playground testing without `session.init` data (off by default). Then run:
 
 ```bash
 cd backend
-uv run python -m app.voice.echo_brain
+uv run python -m app.voice.interview_brain
 ```
+
+See [docs/voice-protocol.md](docs/voice-protocol.md) for the `session.init`, `fields_updated`, and `set_field_value` message formats.
 
 ## Extension
 

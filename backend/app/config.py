@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     min_answer_confidence: float = 0.7
     voqalize_agent_secret: str = ""
     voqalize_cortex_url: str = ""
+    voice_sample_form: bool = False
 
 
 @lru_cache
