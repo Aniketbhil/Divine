@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     groq_model: str = "openai/gpt-oss-120b"
     groq_timeout_seconds: float = 30.0
     min_answer_confidence: float = 0.7
+    voqalize_agent_secret: str = ""
+    voqalize_cortex_url: str = ""
 
 
 @lru_cache

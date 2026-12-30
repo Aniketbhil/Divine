@@ -9,6 +9,7 @@ dependencies = [
     "groq>=1.7.0",
     "pydantic-settings>=2.16.4",
     "uvicorn[standard]>=0.58.0",
+    "voqalize-agent-sdk==0.18.0",
 ]
 
 [dependency-groups]

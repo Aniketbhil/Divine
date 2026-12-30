@@ -41,6 +41,15 @@ cd backend
 uv run ruff format --check .
 ```
 
+### Voqalize Echo Brain
+
+Set `VOQALIZE_AGENT_SECRET` and `VOQALIZE_CORTEX_URL` in `backend/.env` (see `backend/.env.example`), then run:
+
+```bash
+cd backend
+uv run python -m app.voice.echo_brain
+```
+
 ## Extension
 
 ### Install
