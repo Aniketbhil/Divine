@@ -20,6 +20,13 @@ import {
   type ChatMessage,
   type CollectedAnswer,
 } from "./api";
+import {
+  MIC_DENIED_MESSAGE,
+  getMicrophoneErrorMessage,
+  openMicPermissionPage,
+  queryMicrophonePermission,
+  stopMediaStream,
+} from "../shared/microphone";
 
 type ConsentState = "pending" | "accepted" | "dismissed";
 
@@ -199,12 +206,47 @@ export default function App() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [pendingRetry, setPendingRetry] = useState<PendingRetry | null>(null);
   const [fillIssues, setFillIssues] = useState<FillFieldResult[]>([]);
+  const [isMicActive, setIsMicActive] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+  const [micError, setMicError] = useState<string | null>(null);
 
   const activeTabIdRef = useRef<number | undefined>(undefined);
   const activeTabUrlRef = useRef<string | undefined>(undefined);
   const sessionRef = useRef(0);
+  const micAttemptRef = useRef(0);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const micAudioCtxRef = useRef<AudioContext | null>(null);
+  const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const micFrameRef = useRef<number | null>(null);
+
+  const stopMic = useCallback(() => {
+    micAttemptRef.current += 1;
+    if (micFrameRef.current !== null) {
+      window.cancelAnimationFrame(micFrameRef.current);
+      micFrameRef.current = null;
+    }
+    if (micSourceRef.current) {
+      try {
+        micSourceRef.current.disconnect();
+      } catch {
+        // Ignore disconnect errors on already-closed nodes.
+      }
+      micSourceRef.current = null;
+    }
+    if (micStreamRef.current) {
+      stopMediaStream(micStreamRef.current);
+      micStreamRef.current = null;
+    }
+    if (micAudioCtxRef.current) {
+      void micAudioCtxRef.current.close().catch(() => {});
+      micAudioCtxRef.current = null;
+    }
+    setIsMicActive(false);
+    setMicLevel(0);
+  }, []);
 
   const resetConversation = useCallback(() => {
+    stopMic();
     sessionRef.current += 1;
     setConsent("pending");
     setMessages([]);
@@ -214,7 +256,8 @@ export default function App() {
     setErrorMessage(null);
     setPendingRetry(null);
     setFillIssues([]);
-  }, []);
+    setMicError(null);
+  }, [stopMic]);
 
   const refreshFields = useCallback(async () => {
     const { fields: nextFields, tabId, url } = await queryActiveTabFields();
@@ -423,6 +466,89 @@ export default function App() {
     void runTurn(pendingRetry);
   }, [isLoading, pendingRetry, runTurn]);
 
+  const handleVoiceClick = useCallback(async () => {
+    if (isMicActive) {
+      stopMic();
+      return;
+    }
+
+    setMicError(null);
+    const permission = await queryMicrophonePermission();
+    if (permission !== "granted") {
+      if (permission === "denied") {
+        setMicError(MIC_DENIED_MESSAGE);
+      }
+      openMicPermissionPage();
+      return;
+    }
+
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== "function"
+    ) {
+      setMicError("Microphone access is not supported in this browser.");
+      return;
+    }
+
+    const attemptId = ++micAttemptRef.current;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (attemptId !== micAttemptRef.current) {
+        stopMediaStream(stream);
+        return;
+      }
+
+      micStreamRef.current = stream;
+      setIsMicActive(true);
+      setMicLevel(0);
+
+      if (typeof AudioContext === "function") {
+        const audioCtx = new AudioContext();
+        micAudioCtxRef.current = audioCtx;
+        const source = audioCtx.createMediaStreamSource(stream);
+        micSourceRef.current = source;
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+        source.connect(analyser);
+
+        const samples = new Uint8Array(analyser.fftSize);
+        const tick = () => {
+          if (!micStreamRef.current || attemptId !== micAttemptRef.current) {
+            return;
+          }
+          analyser.getByteTimeDomainData(samples);
+          let sumSquares = 0;
+          for (let i = 0; i < samples.length; i += 1) {
+            const centered = (samples[i] - 128) / 128;
+            sumSquares += centered * centered;
+          }
+          const rms = Math.sqrt(sumSquares / samples.length);
+          const percent = Math.min(100, Math.round(rms * 200));
+          setMicLevel(percent);
+          micFrameRef.current = window.requestAnimationFrame(tick);
+        };
+        micFrameRef.current = window.requestAnimationFrame(tick);
+      }
+    } catch (err) {
+      stopMic();
+      setMicError(getMicrophoneErrorMessage(err).message);
+    }
+  }, [isMicActive, stopMic]);
+
+  useEffect(() => {
+    const handlePageHide = () => {
+      stopMic();
+    };
+    window.addEventListener("pagehide", handlePageHide);
+    window.addEventListener("beforeunload", handlePageHide);
+    return () => {
+      window.removeEventListener("pagehide", handlePageHide);
+      window.removeEventListener("beforeunload", handlePageHide);
+      stopMic();
+    };
+  }, [stopMic]);
+
   useEffect(() => {
     let cancelled = false;
     void queryActiveTabFields().then(({ fields: nextFields, tabId, url }) => {
@@ -604,6 +730,43 @@ export default function App() {
                 </div>
               )}
 
+              {micError && (
+                <div className="error-banner" role="alert">
+                  <span>{micError}</span>
+                </div>
+              )}
+
+              {isMicActive && (
+                <div className="mic-test-panel" aria-live="polite">
+                  <div className="mic-meter-row">
+                    <span className="mic-status-label">Mic test active</span>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={stopMic}
+                    >
+                      Stop
+                    </button>
+                  </div>
+                  <div
+                    className="mic-meter-track"
+                    role="meter"
+                    aria-label="Microphone input level"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={micLevel}
+                  >
+                    <div
+                      className="mic-meter-fill"
+                      style={{ width: `${micLevel}%` }}
+                    />
+                  </div>
+                  <p className="mic-note">
+                    Local level meter only — no audio is recorded or sent.
+                  </p>
+                </div>
+              )}
+
               <form className="chat-input-row" onSubmit={handleSend}>
                 <input
                   type="text"
@@ -614,6 +777,14 @@ export default function App() {
                   onChange={(e) => setInputValue(e.target.value)}
                   disabled={isLoading}
                 />
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={handleVoiceClick}
+                  disabled={isMicActive}
+                >
+                  Voice
+                </button>
                 <button
                   type="submit"
                   className="btn-primary"

@@ -241,6 +241,48 @@ body {
   gap: 0.45rem;
 }
 
+.mic-test-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 6px;
+  background-color: #eff6ff;
+  border: 1px solid #bfdbfe;
+}
+
+.mic-meter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.mic-status-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #1e40af;
+}
+
+.mic-meter-track {
+  height: 10px;
+  border-radius: 999px;
+  background-color: #dbeafe;
+  overflow: hidden;
+}
+
+.mic-meter-fill {
+  height: 100%;
+  background-color: #1d4ed8;
+  transition: width 0.08s linear;
+}
+
+.mic-note {
+  font-size: 0.75rem;
+  color: #475569;
+  margin: 0 !important;
+}
+
 .chat-input {
   flex: 1;
   min-width: 0;

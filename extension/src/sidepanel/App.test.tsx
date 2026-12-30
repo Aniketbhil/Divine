@@ -562,4 +562,156 @@ describe("Side panel", () => {
       ),
     ).toHaveLength(1);
   });
+
+  it("opens mic-permission.html when permission is not granted and never requests mic automatically", async () => {
+    const mock = setupChromeMock({ getFieldsSequence: [INITIAL_FIELDS] });
+    const createTab = vi.fn(async () => ({ id: 99 }));
+    const getURL = vi.fn(
+      (path: string) => `chrome-extension://test-id/${path}`,
+    );
+    Object.assign(chrome.tabs, { create: createTab });
+    Object.assign(chrome, { runtime: { getURL } });
+
+    const getUserMedia = vi.fn();
+    const permQuery = vi
+      .fn()
+      .mockResolvedValueOnce({ state: "prompt" })
+      .mockResolvedValueOnce({ state: "denied" });
+    vi.stubGlobal("navigator", {
+      mediaDevices: { getUserMedia },
+      permissions: { query: permQuery },
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(
+        mockJsonResponse({
+          answers: [],
+          assistant_message: "Which state?",
+          missing_required: ["state", "city"],
+          done: false,
+        }),
+      ),
+    );
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
+    await screen.findByText("Which state?");
+    expect(getUserMedia).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }));
+    await waitFor(() => {
+      expect(createTab).toHaveBeenCalledWith({
+        url: "chrome-extension://test-id/mic-permission.html",
+      });
+    });
+    expect(getUserMedia).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }));
+    expect(
+      await screen.findByText(/chrome:\/\/settings\/content\/microphone/i),
+    ).toBeInTheDocument();
+    expect(createTab).toHaveBeenCalledTimes(2);
+    expect(mock.sendMessage).toHaveBeenCalled();
+  });
+
+  it("starts a live mic test when granted and stops all tracks on Stop, reset, and unmount", async () => {
+    const mock = setupChromeMock({ getFieldsSequence: [INITIAL_FIELDS] });
+    const stopA = vi.fn();
+    const stopB = vi.fn();
+    const stopC = vi.fn();
+    const getUserMedia = vi
+      .fn()
+      .mockResolvedValueOnce({ getTracks: () => [{ stop: stopA }] })
+      .mockResolvedValueOnce({ getTracks: () => [{ stop: stopB }] })
+      .mockResolvedValueOnce({ getTracks: () => [{ stop: stopC }] });
+    vi.stubGlobal("navigator", {
+      mediaDevices: { getUserMedia },
+      permissions: { query: vi.fn().mockResolvedValue({ state: "granted" }) },
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async () =>
+        mockJsonResponse({
+          answers: [],
+          assistant_message: "Which state?",
+          missing_required: ["state", "city"],
+          done: false,
+        }),
+      ),
+    );
+
+    const { unmount } = render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
+    await screen.findByText("Which state?");
+
+    // 1. Start and Stop button releases tracks.
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }));
+    expect(
+      await screen.findByRole("meter", { name: "Microphone input level" }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(stopA).toHaveBeenCalledTimes(1);
+
+    // 2. Conversation reset (tab switch) releases tracks.
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }));
+    await screen.findByRole("meter", { name: "Microphone input level" });
+    act(() => {
+      mock.triggerTabSwitch(2);
+    });
+    expect(stopB).toHaveBeenCalledTimes(1);
+
+    // 3. Unmount (panel close) releases tracks.
+    fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
+    await screen.findByText("Which state?");
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }));
+    await screen.findByRole("meter", { name: "Microphone input level" });
+    unmount();
+    expect(stopC).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows clear mic errors without breaking text chat", async () => {
+    setupChromeMock({ getFieldsSequence: [INITIAL_FIELDS] });
+    const getUserMedia = vi
+      .fn()
+      .mockRejectedValueOnce(new DOMException("Busy", "NotReadableError"));
+    vi.stubGlobal("navigator", {
+      mediaDevices: { getUserMedia },
+      permissions: { query: vi.fn().mockResolvedValue({ state: "granted" }) },
+    });
+
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockJsonResponse({
+          answers: [],
+          assistant_message: "Which state?",
+          missing_required: ["state", "city"],
+          done: false,
+        }),
+      )
+      .mockResolvedValueOnce(
+        mockJsonResponse({
+          answers: [],
+          assistant_message: "Got your text reply!",
+          missing_required: ["state", "city"],
+          done: false,
+        }),
+      );
+    vi.stubGlobal("fetch", fetchSpy);
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
+    await screen.findByText("Which state?");
+
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }));
+    expect(await screen.findByText(/already in use/i)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Your reply"), {
+      target: { value: "Hello via text" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Got your text reply!")).toBeInTheDocument();
+  });
 });

@@ -1,0 +1,90 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica,
+    Arial, sans-serif;
+  line-height: 1.5;
+  color: #1c2430;
+  background-color: #f4f6f8;
+}
+
+.perm-container {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem 1rem;
+}
+
+.perm-card {
+  max-width: 480px;
+  width: 100%;
+  background-color: #ffffff;
+  border: 1px solid #d5dce4;
+  border-radius: 12px;
+  padding: 1.75rem;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+}
+
+.perm-title {
+  margin: 0 0 0.75rem;
+  font-size: 1.35rem;
+  color: #0f172a;
+}
+
+.perm-copy {
+  margin: 0 0 0.75rem;
+  font-size: 0.94rem;
+  color: #334155;
+}
+
+.perm-muted {
+  color: #64748b;
+  font-size: 0.88rem;
+}
+
+.perm-btn {
+  margin-top: 0.5rem;
+  padding: 0.6rem 1.15rem;
+  font: inherit;
+  font-weight: 600;
+  color: #ffffff;
+  background-color: #1d4ed8;
+  border: 1px solid #1d4ed8;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.perm-btn:hover:not(:disabled) {
+  background-color: #1e40af;
+}
+
+.perm-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.perm-success {
+  margin-top: 0.75rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 8px;
+  background-color: #dcfce7;
+  color: #166534;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.perm-error {
+  margin-top: 0.9rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 8px;
+  background-color: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  font-size: 0.88rem;
+}

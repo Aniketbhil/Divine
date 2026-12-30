@@ -9,6 +9,7 @@ export default defineConfig(({ mode }) => ({
     rollupOptions: {
       input: {
         sidepanel: "sidepanel.html",
+        "mic-permission": "mic-permission.html",
         background: "src/background.ts",
       },
       output: {
