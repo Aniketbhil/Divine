@@ -55,6 +55,13 @@ interface PendingRetry {
 
 const COMPLETION_MESSAGE =
   "All required fields are filled. Please review and submit the form yourself.";
+const MAX_VOICE_CALL_MS = 10 * 60 * 1000;
+
+function openOptionsPage(): void {
+  if (typeof chrome !== "undefined" && chrome.runtime?.openOptionsPage) {
+    void chrome.runtime.openOptionsPage();
+  }
+}
 
 function getFieldKey(field: FormField): string {
   return field.id.trim() || field.name.trim();
@@ -241,6 +248,7 @@ export default function App({
   const [inputValue, setInputValue] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorStatus, setErrorStatus] = useState<number | undefined>(undefined);
   const [pendingRetry, setPendingRetry] = useState<PendingRetry | null>(null);
   const [fillIssues, setFillIssues] = useState<FillFieldResult[]>([]);
 
@@ -249,6 +257,9 @@ export default function App({
   const [showVoiceConsent, setShowVoiceConsent] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState<VoiceCallStatus>("idle");
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [voiceErrorStatus, setVoiceErrorStatus] = useState<number | undefined>(
+    undefined,
+  );
   const [interimTranscript, setInterimTranscript] = useState("");
 
   const activeTabIdRef = useRef<number | undefined>(undefined);
@@ -264,6 +275,7 @@ export default function App({
   const pendingFollowUpPromptRef = useRef<string | null>(null);
   const nudgedFieldsRef = useRef<Set<string>>(new Set());
   const voiceCleanupHealthRef = useRef<(() => void) | null>(null);
+  const voiceMaxDurationTimerRef = useRef<number | null>(null);
   const voiceAttemptRef = useRef(0);
 
   useEffect(() => {
@@ -300,6 +312,11 @@ export default function App({
       voiceCleanupHealthRef.current = null;
     }
 
+    if (voiceMaxDurationTimerRef.current !== null) {
+      window.clearTimeout(voiceMaxDurationTimerRef.current);
+      voiceMaxDurationTimerRef.current = null;
+    }
+
     const client = voiceClientRef.current;
     voiceClientRef.current = null;
     if (client) {
@@ -325,9 +342,11 @@ export default function App({
     setInputValue("");
     setIsLoading(false);
     setErrorMessage(null);
+    setErrorStatus(undefined);
     setPendingRetry(null);
     setFillIssues([]);
     setVoiceError(null);
+    setVoiceErrorStatus(undefined);
   }, [stopVoiceCall]);
 
   const refreshFields = useCallback(async () => {
@@ -537,15 +556,23 @@ export default function App({
       }
       voiceReadyRef.current = true;
       setVoiceStatus("connected");
+      voiceMaxDurationTimerRef.current = window.setTimeout(() => {
+        if (attemptId !== voiceAttemptRef.current) return;
+        stopVoiceCall("idle");
+        setVoiceError("Maximum voice call duration reached.");
+      }, MAX_VOICE_CALL_MS);
     } catch (err) {
       if (attemptId !== voiceAttemptRef.current) return;
       stopVoiceCall("error");
       if (err instanceof InterviewApiError) {
         setVoiceError(err.message);
+        setVoiceErrorStatus(err.status);
       } else if (err instanceof DOMException) {
         setVoiceError(getMicrophoneErrorMessage(err).message);
+        setVoiceErrorStatus(undefined);
       } else {
         setVoiceError("Could not start the voice call. Please try again.");
+        setVoiceErrorStatus(undefined);
       }
     }
   }, [
@@ -709,6 +736,7 @@ export default function App({
           ? err.message
           : "Something went wrong. Please retry.";
       setErrorMessage(message);
+      setErrorStatus(err instanceof InterviewApiError ? err.status : undefined);
       setPendingRetry(params);
     } finally {
       if (sessionRef.current === currentSession) {
@@ -1000,15 +1028,25 @@ export default function App({
               {errorMessage && (
                 <div className="error-banner" role="alert">
                   <span>{errorMessage}</span>
-                  {pendingRetry && (
+                  {errorStatus === 401 ? (
                     <button
                       type="button"
                       className="retry-btn"
-                      onClick={handleRetry}
-                      disabled={isLoading || isCallActive}
+                      onClick={openOptionsPage}
                     >
-                      Retry
+                      Open options
                     </button>
+                  ) : (
+                    pendingRetry && (
+                      <button
+                        type="button"
+                        className="retry-btn"
+                        onClick={handleRetry}
+                        disabled={isLoading || isCallActive}
+                      >
+                        Retry
+                      </button>
+                    )
                   )}
                 </div>
               )}
@@ -1016,6 +1054,15 @@ export default function App({
               {voiceError && (
                 <div className="error-banner" role="alert">
                   <span>{voiceError}</span>
+                  {voiceErrorStatus === 401 && (
+                    <button
+                      type="button"
+                      className="retry-btn"
+                      onClick={openOptionsPage}
+                    >
+                      Open options
+                    </button>
+                  )}
                 </div>
               )}
 

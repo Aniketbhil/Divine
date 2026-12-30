@@ -1,8 +1,12 @@
 import type { FormField } from "../shared/messages";
+import { getAccessKey } from "../shared/accessKey";
 
 export const BACKEND_URL = (
   import.meta.env.VITE_BACKEND_URL ?? "http://localhost:8000"
 ).replace(/\/+$/, "");
+
+const UNAUTHORIZED_MESSAGE =
+  "Access key is missing or invalid. Please check your key in Divine Options.";
 
 export interface CollectedAnswer {
   field_id: string;
@@ -44,14 +48,26 @@ export class InterviewApiError extends Error {
   }
 }
 
+async function buildAuthHeaders(): Promise<Record<string, string>> {
+  const key = await getAccessKey();
+  if (!key) {
+    throw new InterviewApiError(UNAUTHORIZED_MESSAGE, 401);
+  }
+  return {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${key}`,
+  };
+}
+
 export async function postInterviewTurn(
   request: InterviewTurnRequest,
 ): Promise<InterviewTurnResponse> {
+  const headers = await buildAuthHeaders();
   let response: Response;
   try {
     response = await fetch(`${BACKEND_URL}/interview/turn`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({
         ...request,
         history: request.history.slice(-20),
@@ -64,6 +80,10 @@ export async function postInterviewTurn(
   }
 
   if (!response.ok) {
+    if (response.status === 401) {
+      throw new InterviewApiError(UNAUTHORIZED_MESSAGE, 401);
+    }
+
     let detail: string | undefined;
     try {
       const errorBody = (await response.json()) as { detail?: unknown };
@@ -120,11 +140,12 @@ export async function postInterviewTurn(
 export async function postVoiceSession(
   fields: FormField[],
 ): Promise<Record<string, unknown>> {
+  const headers = await buildAuthHeaders();
   let response: Response;
   try {
     response = await fetch(`${BACKEND_URL}/voice/session`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({ fields }),
     });
   } catch {
@@ -134,6 +155,10 @@ export async function postVoiceSession(
   }
 
   if (!response.ok) {
+    if (response.status === 401) {
+      throw new InterviewApiError(UNAUTHORIZED_MESSAGE, 401);
+    }
+
     let detail: string | undefined;
     try {
       const errorBody = (await response.json()) as { detail?: unknown };

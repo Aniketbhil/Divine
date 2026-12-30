@@ -6,7 +6,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings, get_settings
-from app.main import app, get_voqalize_post
+from app.main import app, get_rate_limiter, get_voqalize_post
+from app.security import InMemoryRateLimiter
 
 SAMPLE_FIELDS = [
     {
@@ -46,14 +47,17 @@ def clear_overrides():
 def _make_client(http_post: Any, **setting_overrides: Any) -> TestClient:
     defaults: dict[str, Any] = {
         "_env_file": None,
+        "divine_access_keys": "test-access-key",
         "voqalize_agent_secret": "sk_test_secret_value",
         "voqalize_agent_id": "agent_test_123",
         "voqalize_signal_url": "https://signal.voqalize.com/api/v1/sessions.connect",
+        "voice_idle_timeout_ms": 120_000,
     }
     defaults.update(setting_overrides)
     app.dependency_overrides[get_settings] = lambda: Settings(**defaults)
     app.dependency_overrides[get_voqalize_post] = lambda: http_post
-    return TestClient(app)
+    app.dependency_overrides[get_rate_limiter] = InMemoryRateLimiter
+    return TestClient(app, headers={"Authorization": "Bearer test-access-key"})
 
 
 def test_voice_session_calls_connect_with_record_false_and_returns_response_unchanged(
@@ -83,7 +87,10 @@ def test_voice_session_calls_connect_with_record_false_and_returns_response_unch
     assert calls[0]["url"] == "https://signal.voqalize.com/api/v1/sessions.connect"
     assert calls[0]["headers"]["Authorization"] == "Bearer sk_test_secret_value"
     assert calls[0]["json"]["agent_id"] == "agent_test_123"
-    assert calls[0]["json"]["config"] == {"record": False}
+    assert calls[0]["json"]["config"] == {
+        "record": False,
+        "idle": {"timeout_ms": 120_000},
+    }
     assert calls[0]["json"]["init"]["fields"][0]["id"] == "full-name"
     assert "sk_test_secret_value" not in response.text
     assert "sk_test_secret_value" not in caplog.text

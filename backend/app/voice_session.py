@@ -68,7 +68,10 @@ def create_voice_session(
 
     body = {
         "agent_id": agent_id,
-        "config": {"record": False},
+        "config": {
+            "record": False,
+            "idle": {"timeout_ms": settings.voice_idle_timeout_ms},
+        },
         "init": {"fields": [field.model_dump() for field in request.fields]},
     }
 

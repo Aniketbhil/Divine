@@ -23,7 +23,7 @@ from voqalize.sdk import (
     serve,
 )
 
-from app.config import Settings, get_settings
+from app.config import Settings, get_settings, validate_production_settings
 from app.interview import InterviewUpstreamError
 from app.interview_service import InterviewValidationError, run_interview_turn
 from app.schemas import (
@@ -151,8 +151,14 @@ class InterviewBrain(Brain):
         self.history: list[dict[str, str]] = []
         self._awaiting: deque[dict[str, str]] = deque()
         self._init_rejected = False
+        self._duration_task: asyncio.Task[None] | None = None
 
     async def on_session_start(self, session: Session) -> None:
+        if self.settings.voice_max_call_seconds > 0:
+            self._duration_task = asyncio.create_task(
+                self._enforce_max_duration(session)
+            )
+
         init_data = session.init if isinstance(session.init, dict) else {}
         if "fields" in init_data:
             raw_fields = init_data["fields"]
@@ -175,6 +181,19 @@ class InterviewBrain(Brain):
                 session.id,
                 [canonical_field_id(f) for f in self.fields],
             )
+
+    async def _enforce_max_duration(self, session: Session) -> None:
+        try:
+            await asyncio.sleep(self.settings.voice_max_call_seconds)
+            logger.info("session=%s reached max_duration limit", session.id)
+            session.end(reason="max_duration")
+        except asyncio.CancelledError:
+            pass
+
+    async def on_session_end(self, session: Session) -> None:
+        if self._duration_task is not None:
+            self._duration_task.cancel()
+            self._duration_task = None
 
     async def greet(self, session: Session) -> str:
         return GREETING_TEXT
@@ -299,6 +318,7 @@ def get_missing_voice_settings(settings: Settings) -> list[str]:
 
 async def main(settings: Settings | None = None) -> None:
     resolved = settings if settings is not None else get_settings()
+    validate_production_settings(resolved)
     missing = get_missing_voice_settings(resolved)
     if missing:
         names = ", ".join(missing)

@@ -8,6 +8,7 @@ const EXTENSION_PATH = path.resolve(
   "../../extension/dist-e2e",
 );
 const TEST_SITE_URL = "http://127.0.0.1:8080/";
+const E2E_ACCESS_KEY = "e2e-test-access-key";
 const COMPLETION_MESSAGE =
   "All required fields are filled. Please review and submit the form yourself.";
 
@@ -30,6 +31,9 @@ async function launchWithExtension(): Promise<{
   if (!serviceWorker) {
     serviceWorker = await context.waitForEvent("serviceworker");
   }
+  await serviceWorker.evaluate(async (key: string) => {
+    await chrome.storage.local.set({ divine_access_key: key });
+  }, E2E_ACCESS_KEY);
   const extensionId = serviceWorker.url().split("/")[2];
   return { context, extensionId, serviceWorker, userDataDir };
 }

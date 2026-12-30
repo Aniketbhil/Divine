@@ -74,6 +74,15 @@ To load it in Chrome:
 1. Open `chrome://extensions`.
 2. Enable **Developer mode**.
 3. Click **Load unpacked** and select `extension/dist`.
+4. Open the extension's **Options** page and paste your Divine backend access key (stored in `chrome.storage.local`).
+
+### Security & Limits
+
+- `POST /interview/turn` and `POST /voice/session` require `Authorization: Bearer <key>` matching a comma-separated key in `DIVINE_ACCESS_KEYS` (checked in constant time; all requests are rejected when unset). `GET /health` stays public.
+- Rate limits (`TEXT_TURNS_PER_MINUTE`, `VOICE_SESSIONS_PER_MINUTE`, `VOICE_SESSIONS_PER_DAY`) use an **in-memory single-instance** limiter. Multi-worker or multi-instance deployments need a shared store such as Redis.
+- Request bodies are capped at `MAX_REQUEST_BODY_BYTES` (`413` when exceeded), and schema fields/options/labels/history enforce Pydantic length limits.
+- Voice call duration: Voqalize enforces a hard 1-hour `max_duration` platform cap and does not expose a custom `max_duration` in `sessions.connect`. Divine sets `config.idle.timeout_ms` (`VOICE_IDLE_TIMEOUT_MS`) in `sessions.connect` and enforces `VOICE_MAX_CALL_SECONDS` in the voice brain (`session.end("max_duration")`) and client timer. A live call cannot be terminated externally via HTTP; closing the brain or client socket ends it, with Voqalize's 1-hour cap as the outer bound.
+- Setting `ENVIRONMENT=production` disables `/docs`, `/redoc`, and `/openapi.json`, and refuses to start if `VOICE_SAMPLE_FORM=true` or `DIVINE_ACCESS_KEYS` is empty.
 
 ### Typecheck, Lint, and Test
 

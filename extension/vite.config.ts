@@ -10,6 +10,7 @@ export default defineConfig(({ mode }) => ({
       input: {
         sidepanel: "sidepanel.html",
         "mic-permission": "mic-permission.html",
+        options: "options.html",
         background: "src/background.ts",
       },
       output: {

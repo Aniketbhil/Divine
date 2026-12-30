@@ -1,0 +1,127 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica,
+    Arial, sans-serif;
+  line-height: 1.5;
+  color: #1c2430;
+  background-color: #f4f6f8;
+}
+
+.opts-container {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem 1rem;
+}
+
+.opts-card {
+  max-width: 480px;
+  width: 100%;
+  background-color: #ffffff;
+  border: 1px solid #d5dce4;
+  border-radius: 12px;
+  padding: 1.75rem;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+}
+
+.opts-title {
+  margin: 0 0 0.65rem;
+  font-size: 1.35rem;
+  color: #0f172a;
+}
+
+.opts-copy {
+  margin: 0 0 0.85rem;
+  font-size: 0.92rem;
+  color: #334155;
+}
+
+.opts-status-line {
+  margin: 0 0 1rem;
+  font-size: 0.88rem;
+  color: #475569;
+}
+
+.opts-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.opts-label {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.opts-input {
+  padding: 0.55rem 0.7rem;
+  font: inherit;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+}
+
+.opts-input:focus {
+  outline: none;
+  border-color: #1d4ed8;
+  box-shadow: 0 0 0 2px rgba(29, 78, 216, 0.2);
+}
+
+.opts-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+}
+
+.opts-btn-primary {
+  padding: 0.5rem 1rem;
+  font: inherit;
+  font-weight: 600;
+  color: #ffffff;
+  background-color: #1d4ed8;
+  border: 1px solid #1d4ed8;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.opts-btn-secondary {
+  padding: 0.5rem 1rem;
+  font: inherit;
+  font-weight: 600;
+  color: #1e40af;
+  background-color: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.opts-btn-secondary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.opts-success {
+  margin-top: 0.9rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 6px;
+  background-color: #dcfce7;
+  color: #166534;
+  font-size: 0.88rem;
+}
+
+.opts-error {
+  margin-top: 0.9rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 6px;
+  background-color: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  font-size: 0.88rem;
+}

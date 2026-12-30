@@ -100,6 +100,14 @@ function setupChromeMock(options: {
   );
 
   const chromeMock = {
+    storage: {
+      local: {
+        get: vi.fn(async () => ({ divine_access_key: "test-access-key" })),
+      },
+    },
+    runtime: {
+      openOptionsPage: vi.fn(),
+    },
     tabs: {
       query: vi.fn(async () => [{ id: 1, url: "http://127.0.0.1:8080/" }]),
       sendMessage,
@@ -838,5 +846,31 @@ describe("Side panel", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(await screen.findByText("Got your text reply!")).toBeInTheDocument();
+  });
+
+  it("sends Authorization Bearer header and prompts to check key in Options on 401", async () => {
+    setupChromeMock({ getFieldsSequence: [INITIAL_FIELDS] });
+    const openOptionsPage = vi.fn();
+    Object.assign(chrome.runtime, { openOptionsPage });
+
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockJsonResponse({ detail: "Invalid or missing access key." }, 401),
+      );
+    vi.stubGlobal("fetch", fetchSpy);
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
+
+    expect(
+      await screen.findByText(/check your key in Divine Options/i),
+    ).toBeInTheDocument();
+    expect(fetchSpy.mock.calls[0][1].headers.Authorization).toBe(
+      "Bearer test-access-key",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Open options" }));
+    expect(openOptionsPage).toHaveBeenCalledTimes(1);
   });
 });

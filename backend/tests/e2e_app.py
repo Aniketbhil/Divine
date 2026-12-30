@@ -153,6 +153,8 @@ class DeterministicFakeGroqClient:
 
 def _e2e_settings() -> Settings:
     return Settings(
+        environment="development",
+        divine_access_keys="e2e-test-access-key",
         groq_api_key="e2e-fake-key",
         groq_model="openai/gpt-oss-120b",
         min_answer_confidence=0.7,

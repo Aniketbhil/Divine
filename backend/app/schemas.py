@@ -6,28 +6,28 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 class FieldOption(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    value: str
-    label: str
+    value: str = Field(max_length=200)
+    label: str = Field(max_length=200)
 
 
 class FieldConstraints(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    pattern: str | None = None
-    maxlength: int | None = None
-    min: str | None = None
-    max: str | None = None
+    pattern: str | None = Field(default=None, max_length=200)
+    maxlength: int | None = Field(default=None, ge=0, le=100_000)
+    min: str | None = Field(default=None, max_length=64)
+    max: str | None = Field(default=None, max_length=64)
 
 
 class FormField(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    id: str = ""
-    name: str = ""
-    label: str = ""
-    type: str
+    id: str = Field(default="", max_length=128)
+    name: str = Field(default="", max_length=128)
+    label: str = Field(default="", max_length=300)
+    type: str = Field(max_length=64)
     required: bool = False
-    options: list[FieldOption] = Field(default_factory=list)
+    options: list[FieldOption] = Field(default_factory=list, max_length=100)
     disabled: bool = False
     hasValue: bool = False
     constraints: FieldConstraints = Field(default_factory=FieldConstraints)
@@ -40,8 +40,15 @@ def canonical_field_id(field: FormField) -> str:
 class CollectedAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    field_id: str
+    field_id: str = Field(max_length=128)
     value: str | bool
+
+    @field_validator("value")
+    @classmethod
+    def validate_value_length(cls, value: str | bool) -> str | bool:
+        if isinstance(value, str) and len(value) > 2000:
+            raise ValueError("Answer value must be at most 2000 characters.")
+        return value
 
 
 class ChatMessage(BaseModel):

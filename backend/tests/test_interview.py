@@ -9,7 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings, get_settings
-from app.main import app, get_groq_client
+from app.main import app, get_groq_client, get_rate_limiter
+from app.security import InMemoryRateLimiter
 
 SAMPLE_FIELDS = [
     {
@@ -94,12 +95,15 @@ class FakeGroqClient:
 
 def make_client(fake_groq: FakeGroqClient) -> TestClient:
     app.dependency_overrides[get_settings] = lambda: Settings(
+        _env_file=None,
+        divine_access_keys="test-access-key",
         groq_api_key="test-fake-key",
         groq_model="openai/gpt-oss-120b",
         min_answer_confidence=0.7,
     )
     app.dependency_overrides[get_groq_client] = lambda: fake_groq
-    return TestClient(app)
+    app.dependency_overrides[get_rate_limiter] = InMemoryRateLimiter
+    return TestClient(app, headers={"Authorization": "Bearer test-access-key"})
 
 
 @pytest.fixture(autouse=True)
