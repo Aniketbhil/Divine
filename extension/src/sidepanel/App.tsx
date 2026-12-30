@@ -7,16 +7,19 @@ import {
 } from "react";
 import {
   FILL_FORM_FIELDS_MESSAGE,
+  FORM_FIELDS_CHANGED_MESSAGE,
   GET_FORM_FIELDS_MESSAGE,
   type FillFieldInput,
   type FillFieldResult,
   type FillFormFieldsResponse,
   type FormField,
+  type FormFieldsChangedMessage,
   type GetFormFieldsResponse,
 } from "../shared/messages";
 import {
   InterviewApiError,
   postInterviewTurn,
+  postVoiceSession,
   type ChatMessage,
   type CollectedAnswer,
 } from "./api";
@@ -25,10 +28,21 @@ import {
   getMicrophoneErrorMessage,
   openMicPermissionPage,
   queryMicrophonePermission,
-  stopMediaStream,
 } from "../shared/microphone";
+import {
+  RTVIEvent,
+  createVoiceClient,
+  validateSetFieldValuePayload,
+  withRealHeaders,
+  type BotLLMTextData,
+  type TranscriptData,
+  type UICommandData,
+  type VoiceClientAdapter,
+} from "./voiceClient";
 
 type ConsentState = "pending" | "accepted" | "dismissed";
+type VoiceConsentState = "pending" | "accepted";
+type VoiceCallStatus = "idle" | "connecting" | "connected" | "error";
 
 interface PendingRetry {
   userMessage: string;
@@ -70,12 +84,12 @@ function findFieldLabel(fields: FormField[], fieldId: string): string {
   return match?.label || match?.name || match?.id || fieldId;
 }
 
-function hasNewlyAvailableField(
+function getNewlyAvailableFields(
   prev: FormField[],
   next: FormField[],
-): boolean {
+): FormField[] {
   const prevMap = new Map(prev.map((f) => [getFieldKey(f), f]));
-  return next.some((field) => {
+  return next.filter((field) => {
     const old = prevMap.get(getFieldKey(field));
     if (!old) return false;
     const becameEnabled = old.disabled && !field.disabled;
@@ -85,6 +99,23 @@ function hasNewlyAvailableField(
       field.options.length > 0;
     return becameEnabled || gotOptions;
   });
+}
+
+function hasNewlyAvailableField(
+  prev: FormField[],
+  next: FormField[],
+): boolean {
+  return getNewlyAvailableFields(prev, next).length > 0;
+}
+
+function formatFillIssue(result: FillFieldResult): FillFieldResult {
+  if (result.status === "skipped" && result.reason === "Already has a value") {
+    return {
+      ...result,
+      reason: "Already has a value — edit it directly in the form.",
+    };
+  }
+  return result;
 }
 
 function mergeConfirmedAnswers(
@@ -194,7 +225,13 @@ async function sendFillRequest(
   }
 }
 
-export default function App() {
+export interface AppProps {
+  voiceClientFactory?: () => VoiceClientAdapter;
+}
+
+export default function App({
+  voiceClientFactory = createVoiceClient,
+}: AppProps = {}) {
   const [fields, setFields] = useState<FormField[]>([]);
   const [consent, setConsent] = useState<ConsentState>("pending");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -206,49 +243,83 @@ export default function App() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [pendingRetry, setPendingRetry] = useState<PendingRetry | null>(null);
   const [fillIssues, setFillIssues] = useState<FillFieldResult[]>([]);
-  const [isMicActive, setIsMicActive] = useState(false);
-  const [micLevel, setMicLevel] = useState(0);
-  const [micError, setMicError] = useState<string | null>(null);
+
+  const [voiceConsent, setVoiceConsent] =
+    useState<VoiceConsentState>("pending");
+  const [showVoiceConsent, setShowVoiceConsent] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState<VoiceCallStatus>("idle");
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [interimTranscript, setInterimTranscript] = useState("");
 
   const activeTabIdRef = useRef<number | undefined>(undefined);
   const activeTabUrlRef = useRef<string | undefined>(undefined);
   const sessionRef = useRef(0);
-  const micAttemptRef = useRef(0);
-  const micStreamRef = useRef<MediaStream | null>(null);
-  const micAudioCtxRef = useRef<AudioContext | null>(null);
-  const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
-  const micFrameRef = useRef<number | null>(null);
 
-  const stopMic = useCallback(() => {
-    micAttemptRef.current += 1;
-    if (micFrameRef.current !== null) {
-      window.cancelAnimationFrame(micFrameRef.current);
-      micFrameRef.current = null;
-    }
-    if (micSourceRef.current) {
-      try {
-        micSourceRef.current.disconnect();
-      } catch {
-        // Ignore disconnect errors on already-closed nodes.
+  const fieldsRef = useRef<FormField[]>([]);
+  const answersRef = useRef<CollectedAnswer[]>([]);
+  const voiceClientRef = useRef<VoiceClientAdapter | null>(null);
+  const voiceReadyRef = useRef(false);
+  const botSpeakingRef = useRef(false);
+  const botBufferRef = useRef("");
+  const pendingFollowUpPromptRef = useRef<string | null>(null);
+  const nudgedFieldsRef = useRef<Set<string>>(new Set());
+  const voiceCleanupHealthRef = useRef<(() => void) | null>(null);
+  const voiceAttemptRef = useRef(0);
+
+  useEffect(() => {
+    fieldsRef.current = fields;
+  }, [fields]);
+
+  useEffect(() => {
+    answersRef.current = collectedAnswers;
+  }, [collectedAnswers]);
+
+  const flushBotBuffer = useCallback(() => {
+    const text = botBufferRef.current.trim();
+    botBufferRef.current = "";
+    if (!text) return;
+    setMessages((prev) => {
+      const last = prev[prev.length - 1];
+      if (last?.role === "assistant" && last.content === text) {
+        return prev;
       }
-      micSourceRef.current = null;
+      return [...prev, { role: "assistant", content: text }];
+    });
+  }, []);
+
+  const stopVoiceCall = useCallback((nextStatus: VoiceCallStatus = "idle") => {
+    voiceAttemptRef.current += 1;
+    voiceReadyRef.current = false;
+    botSpeakingRef.current = false;
+    botBufferRef.current = "";
+    pendingFollowUpPromptRef.current = null;
+    nudgedFieldsRef.current.clear();
+
+    if (voiceCleanupHealthRef.current) {
+      voiceCleanupHealthRef.current();
+      voiceCleanupHealthRef.current = null;
     }
-    if (micStreamRef.current) {
-      stopMediaStream(micStreamRef.current);
-      micStreamRef.current = null;
+
+    const client = voiceClientRef.current;
+    voiceClientRef.current = null;
+    if (client) {
+      try {
+        client.disconnectBot();
+      } catch {
+        // Ignore errors when disconnecting an already-closed call.
+      }
+      void client.disconnect().catch(() => {});
     }
-    if (micAudioCtxRef.current) {
-      void micAudioCtxRef.current.close().catch(() => {});
-      micAudioCtxRef.current = null;
-    }
-    setIsMicActive(false);
-    setMicLevel(0);
+
+    setInterimTranscript("");
+    setVoiceStatus(nextStatus);
   }, []);
 
   const resetConversation = useCallback(() => {
-    stopMic();
+    stopVoiceCall("idle");
     sessionRef.current += 1;
     setConsent("pending");
+    setShowVoiceConsent(false);
     setMessages([]);
     setCollectedAnswers([]);
     setInputValue("");
@@ -256,16 +327,252 @@ export default function App() {
     setErrorMessage(null);
     setPendingRetry(null);
     setFillIssues([]);
-    setMicError(null);
-  }, [stopMic]);
+    setVoiceError(null);
+  }, [stopVoiceCall]);
 
   const refreshFields = useCallback(async () => {
     const { fields: nextFields, tabId, url } = await queryActiveTabFields();
     activeTabIdRef.current = tabId;
     activeTabUrlRef.current = url;
+    fieldsRef.current = nextFields;
     setFields(nextFields);
     return nextFields;
   }, []);
+
+  const maybeSendVoiceFollowUp = useCallback(
+    (client: VoiceClientAdapter) => {
+      const prompt = pendingFollowUpPromptRef.current;
+      if (!prompt || !voiceReadyRef.current || botSpeakingRef.current) return;
+      pendingFollowUpPromptRef.current = null;
+      void client.sendText(prompt).catch(() => {});
+    },
+    [],
+  );
+
+  const handleVoiceUICommand = useCallback(
+    async (
+      client: VoiceClientAdapter,
+      attemptId: number,
+      data: UICommandData,
+    ) => {
+      if (data.command !== "set_field_value") return;
+      const validated = validateSetFieldValuePayload(
+        data.payload,
+        fieldsRef.current,
+      );
+      if (!validated) return;
+
+      const prevFields = fieldsRef.current;
+      const results = await sendFillRequest([validated]);
+      if (attemptId !== voiceAttemptRef.current) return;
+
+      const issues = results
+        .filter((r) => r.status !== "filled")
+        .map(formatFillIssue);
+      setFillIssues(issues);
+
+      const nextAnswers = mergeConfirmedAnswers(
+        answersRef.current,
+        [{ field_id: validated.fieldId, value: validated.value }],
+        results,
+      );
+      answersRef.current = nextAnswers;
+      setCollectedAnswers(nextAnswers);
+
+      const rescanned = await queryActiveTabFields();
+      if (attemptId !== voiceAttemptRef.current) return;
+      const nextFields =
+        rescanned.fields.length > 0 ? rescanned.fields : prevFields;
+      fieldsRef.current = nextFields;
+      setFields(nextFields);
+
+      if (voiceReadyRef.current) {
+        try {
+          client.sendUIEvent("fields_updated", { fields: nextFields });
+        } catch {
+          // Ignore send errors if transport closed concurrently.
+        }
+      }
+
+      if (isAllRequiredAnswered(nextFields, nextAnswers)) {
+        setMessages((prev) => appendCompletionMessageOnce(prev));
+        return;
+      }
+
+      const newlyUnlocked = getNewlyAvailableFields(prevFields, nextFields).filter(
+        (field) => {
+          const key = getFieldKey(field);
+          return !field.hasValue && !nudgedFieldsRef.current.has(key);
+        },
+      );
+      if (newlyUnlocked.length > 0) {
+        const nextField = newlyUnlocked[0];
+        nudgedFieldsRef.current.add(getFieldKey(nextField));
+        const label = nextField.label || nextField.name || nextField.id;
+        pendingFollowUpPromptRef.current = `The options for ${label} are now available. Please ask me for my ${label}.`;
+        maybeSendVoiceFollowUp(client);
+      }
+    },
+    [maybeSendVoiceFollowUp],
+  );
+
+  const startVoiceCall = useCallback(async () => {
+    setVoiceError(null);
+    setShowVoiceConsent(false);
+
+    const permission = await queryMicrophonePermission();
+    if (permission !== "granted") {
+      if (permission === "denied") {
+        setVoiceError(MIC_DENIED_MESSAGE);
+      }
+      openMicPermissionPage();
+      return;
+    }
+
+    const attemptId = ++voiceAttemptRef.current;
+    setVoiceStatus("connecting");
+    setInterimTranscript("");
+
+    try {
+      const scan = await queryActiveTabFields();
+      if (attemptId !== voiceAttemptRef.current) return;
+      const startFields =
+        scan.fields.length > 0 ? scan.fields : fieldsRef.current;
+      fieldsRef.current = startFields;
+      setFields(startFields);
+
+      const sessionParams = await postVoiceSession(startFields);
+      if (attemptId !== voiceAttemptRef.current) return;
+
+      const client = voiceClientFactory();
+      voiceClientRef.current = client;
+
+      const onBotReady = () => {
+        if (attemptId !== voiceAttemptRef.current) return;
+        voiceReadyRef.current = true;
+        setVoiceStatus("connected");
+      };
+
+      const onUserTranscript = (raw: unknown) => {
+        if (attemptId !== voiceAttemptRef.current) return;
+        const data = raw as TranscriptData | undefined;
+        if (!data || typeof data.text !== "string") return;
+        if (data.final) {
+          setInterimTranscript("");
+          const trimmed = data.text.trim();
+          if (trimmed) {
+            setMessages((prev) => [...prev, { role: "user", content: trimmed }]);
+          }
+        } else {
+          setInterimTranscript(data.text);
+        }
+      };
+
+      const onBotTranscript = (raw: unknown) => {
+        if (attemptId !== voiceAttemptRef.current) return;
+        const data = raw as BotLLMTextData | undefined;
+        if (!data || typeof data.text !== "string") return;
+        botBufferRef.current += data.text;
+      };
+
+      const onBotStartedSpeaking = () => {
+        if (attemptId !== voiceAttemptRef.current) return;
+        botSpeakingRef.current = true;
+      };
+
+      const onBotStoppedSpeaking = () => {
+        if (attemptId !== voiceAttemptRef.current) return;
+        botSpeakingRef.current = false;
+        flushBotBuffer();
+        maybeSendVoiceFollowUp(client);
+      };
+
+      const onUICommand = (raw: unknown) => {
+        if (attemptId !== voiceAttemptRef.current) return;
+        const data = raw as UICommandData | undefined;
+        if (!data || typeof data.command !== "string") return;
+        void handleVoiceUICommand(client, attemptId, data);
+      };
+
+      const onDisconnected = () => {
+        if (attemptId !== voiceAttemptRef.current) return;
+        flushBotBuffer();
+        stopVoiceCall("idle");
+      };
+
+      const onError = () => {
+        if (attemptId !== voiceAttemptRef.current) return;
+        setVoiceError("Voice call encountered an error. Please try again.");
+      };
+
+      client.on(RTVIEvent.BotReady, onBotReady);
+      client.on(RTVIEvent.UserTranscript, onUserTranscript);
+      client.on(RTVIEvent.BotTranscript, onBotTranscript);
+      client.on(RTVIEvent.BotStartedSpeaking, onBotStartedSpeaking);
+      client.on(RTVIEvent.BotStoppedSpeaking, onBotStoppedSpeaking);
+      client.on(RTVIEvent.UICommand, onUICommand);
+      client.on(RTVIEvent.Disconnected, onDisconnected);
+      client.on(RTVIEvent.Error, onError);
+
+      if (client.onCallHealthChanged) {
+        voiceCleanupHealthRef.current = client.onCallHealthChanged(
+          ({ mic }) => {
+            if (attemptId !== voiceAttemptRef.current) return;
+            if (mic?.state === "failed") {
+              setVoiceError(
+                mic.problem === "denied"
+                  ? MIC_DENIED_MESSAGE
+                  : "Microphone problem detected. Check your microphone and try again.",
+              );
+            }
+          },
+        );
+      }
+
+      await client.connect(withRealHeaders(sessionParams));
+      if (attemptId !== voiceAttemptRef.current) {
+        client.disconnectBot();
+        void client.disconnect().catch(() => {});
+        return;
+      }
+      voiceReadyRef.current = true;
+      setVoiceStatus("connected");
+    } catch (err) {
+      if (attemptId !== voiceAttemptRef.current) return;
+      stopVoiceCall("error");
+      if (err instanceof InterviewApiError) {
+        setVoiceError(err.message);
+      } else if (err instanceof DOMException) {
+        setVoiceError(getMicrophoneErrorMessage(err).message);
+      } else {
+        setVoiceError("Could not start the voice call. Please try again.");
+      }
+    }
+  }, [
+    flushBotBuffer,
+    handleVoiceUICommand,
+    maybeSendVoiceFollowUp,
+    stopVoiceCall,
+    voiceClientFactory,
+  ]);
+
+  const handleVoiceButtonClick = useCallback(() => {
+    if (voiceStatus === "connecting" || voiceStatus === "connected") {
+      stopVoiceCall("idle");
+      return;
+    }
+    setVoiceError(null);
+    if (voiceConsent !== "accepted") {
+      setShowVoiceConsent(true);
+      return;
+    }
+    void startVoiceCall();
+  }, [startVoiceCall, stopVoiceCall, voiceConsent, voiceStatus]);
+
+  const handleAcceptVoiceConsent = useCallback(() => {
+    setVoiceConsent("accepted");
+    void startVoiceCall();
+  }, [startVoiceCall]);
 
   const runTurn = useCallback(async (initialParams: PendingRetry) => {
     const currentSession = sessionRef.current;
@@ -343,15 +650,7 @@ export default function App() {
 
           newIssues = results
             .filter((r) => r.status !== "filled")
-            .map((r) =>
-              r.status === "skipped" && r.reason === "Already has a value"
-                ? {
-                    ...r,
-                    reason:
-                      "Already has a value — edit it directly in the form.",
-                  }
-                : r,
-            );
+            .map(formatFillIssue);
           nextAnswers = mergeConfirmedAnswers(
             params.baseAnswers,
             reply.answers,
@@ -439,11 +738,14 @@ export default function App() {
     setConsent("dismissed");
   }, []);
 
+  const isCallActive =
+    voiceStatus === "connecting" || voiceStatus === "connected";
+
   const handleSend = useCallback(
     (event: FormEvent) => {
       event.preventDefault();
       const trimmed = inputValue.trim();
-      if (!trimmed || isLoading) return;
+      if (!trimmed || isLoading || isCallActive) return;
 
       const baseHistory = messages;
       setInputValue("");
@@ -458,96 +760,71 @@ export default function App() {
         alreadyAutoFollowedUp: false,
       });
     },
-    [collectedAnswers, fields, inputValue, isLoading, messages, runTurn],
+    [
+      collectedAnswers,
+      fields,
+      inputValue,
+      isCallActive,
+      isLoading,
+      messages,
+      runTurn,
+    ],
   );
 
   const handleRetry = useCallback(() => {
-    if (!pendingRetry || isLoading) return;
+    if (!pendingRetry || isLoading || isCallActive) return;
     void runTurn(pendingRetry);
-  }, [isLoading, pendingRetry, runTurn]);
-
-  const handleVoiceClick = useCallback(async () => {
-    if (isMicActive) {
-      stopMic();
-      return;
-    }
-
-    setMicError(null);
-    const permission = await queryMicrophonePermission();
-    if (permission !== "granted") {
-      if (permission === "denied") {
-        setMicError(MIC_DENIED_MESSAGE);
-      }
-      openMicPermissionPage();
-      return;
-    }
-
-    if (
-      typeof navigator === "undefined" ||
-      !navigator.mediaDevices ||
-      typeof navigator.mediaDevices.getUserMedia !== "function"
-    ) {
-      setMicError("Microphone access is not supported in this browser.");
-      return;
-    }
-
-    const attemptId = ++micAttemptRef.current;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (attemptId !== micAttemptRef.current) {
-        stopMediaStream(stream);
-        return;
-      }
-
-      micStreamRef.current = stream;
-      setIsMicActive(true);
-      setMicLevel(0);
-
-      if (typeof AudioContext === "function") {
-        const audioCtx = new AudioContext();
-        micAudioCtxRef.current = audioCtx;
-        const source = audioCtx.createMediaStreamSource(stream);
-        micSourceRef.current = source;
-        const analyser = audioCtx.createAnalyser();
-        analyser.fftSize = 256;
-        source.connect(analyser);
-
-        const samples = new Uint8Array(analyser.fftSize);
-        const tick = () => {
-          if (!micStreamRef.current || attemptId !== micAttemptRef.current) {
-            return;
-          }
-          analyser.getByteTimeDomainData(samples);
-          let sumSquares = 0;
-          for (let i = 0; i < samples.length; i += 1) {
-            const centered = (samples[i] - 128) / 128;
-            sumSquares += centered * centered;
-          }
-          const rms = Math.sqrt(sumSquares / samples.length);
-          const percent = Math.min(100, Math.round(rms * 200));
-          setMicLevel(percent);
-          micFrameRef.current = window.requestAnimationFrame(tick);
-        };
-        micFrameRef.current = window.requestAnimationFrame(tick);
-      }
-    } catch (err) {
-      stopMic();
-      setMicError(getMicrophoneErrorMessage(err).message);
-    }
-  }, [isMicActive, stopMic]);
+  }, [isCallActive, isLoading, pendingRetry, runTurn]);
 
   useEffect(() => {
     const handlePageHide = () => {
-      stopMic();
+      stopVoiceCall("idle");
     };
     window.addEventListener("pagehide", handlePageHide);
     window.addEventListener("beforeunload", handlePageHide);
     return () => {
       window.removeEventListener("pagehide", handlePageHide);
       window.removeEventListener("beforeunload", handlePageHide);
-      stopMic();
+      stopVoiceCall("idle");
     };
-  }, [stopMic]);
+  }, [stopVoiceCall]);
+
+  useEffect(() => {
+    if (typeof chrome === "undefined" || !chrome.runtime?.onMessage) return;
+
+    const handleRuntimeMessage = (
+      message: Partial<FormFieldsChangedMessage> | undefined,
+      sender: chrome.runtime.MessageSender,
+    ) => {
+      if (message?.type !== FORM_FIELDS_CHANGED_MESSAGE) return;
+      if (!Array.isArray(message.fields)) return;
+      if (
+        activeTabIdRef.current !== undefined &&
+        sender.tab?.id !== undefined &&
+        sender.tab.id !== activeTabIdRef.current
+      ) {
+        return;
+      }
+
+      fieldsRef.current = message.fields;
+      setFields(message.fields);
+
+      if (voiceClientRef.current && voiceReadyRef.current) {
+        try {
+          voiceClientRef.current.sendUIEvent("fields_updated", {
+            fields: message.fields,
+          });
+        } catch {
+          // Ignore send errors if transport closed concurrently.
+        }
+      }
+    };
+
+    chrome.runtime.onMessage.addListener(handleRuntimeMessage);
+    return () => {
+      chrome.runtime.onMessage.removeListener(handleRuntimeMessage);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -555,6 +832,7 @@ export default function App() {
       if (!cancelled) {
         activeTabIdRef.current = tabId;
         activeTabUrlRef.current = url;
+        fieldsRef.current = nextFields;
         setFields(nextFields);
       }
     });
@@ -693,6 +971,11 @@ export default function App() {
                     {msg.content}
                   </div>
                 ))}
+                {interimTranscript && (
+                  <div className="message message-interim">
+                    {interimTranscript}
+                  </div>
+                )}
                 {isLoading && (
                   <div className="message message-loading">Thinking...</div>
                 )}
@@ -722,7 +1005,7 @@ export default function App() {
                       type="button"
                       className="retry-btn"
                       onClick={handleRetry}
-                      disabled={isLoading}
+                      disabled={isLoading || isCallActive}
                     >
                       Retry
                     </button>
@@ -730,40 +1013,52 @@ export default function App() {
                 </div>
               )}
 
-              {micError && (
+              {voiceError && (
                 <div className="error-banner" role="alert">
-                  <span>{micError}</span>
+                  <span>{voiceError}</span>
                 </div>
               )}
 
-              {isMicActive && (
-                <div className="mic-test-panel" aria-live="polite">
-                  <div className="mic-meter-row">
-                    <span className="mic-status-label">Mic test active</span>
+              {showVoiceConsent && !isCallActive && (
+                <div className="voice-consent-panel" role="dialog" aria-label="Voice consent">
+                  <p className="consent-note">
+                    Starting a voice call sends your audio to Voqalize, and what
+                    you say is processed by Groq. Session recording is turned
+                    off.
+                  </p>
+                  <div className="consent-actions">
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={handleAcceptVoiceConsent}
+                    >
+                      Start call
+                    </button>
                     <button
                       type="button"
                       className="btn-secondary"
-                      onClick={stopMic}
+                      onClick={() => setShowVoiceConsent(false)}
                     >
-                      Stop
+                      Cancel
                     </button>
                   </div>
-                  <div
-                    className="mic-meter-track"
-                    role="meter"
-                    aria-label="Microphone input level"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={micLevel}
+                </div>
+              )}
+
+              {isCallActive && (
+                <div className="voice-status-bar" aria-live="polite">
+                  <span className="voice-status-label">
+                    {voiceStatus === "connecting"
+                      ? "Connecting voice call..."
+                      : "Voice call connected"}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => stopVoiceCall("idle")}
                   >
-                    <div
-                      className="mic-meter-fill"
-                      style={{ width: `${micLevel}%` }}
-                    />
-                  </div>
-                  <p className="mic-note">
-                    Local level meter only — no audio is recorded or sent.
-                  </p>
+                    Stop
+                  </button>
                 </div>
               )}
 
@@ -772,23 +1067,27 @@ export default function App() {
                   type="text"
                   className="chat-input"
                   aria-label="Your reply"
-                  placeholder="Type your answer..."
+                  placeholder={
+                    isCallActive
+                      ? "Voice call active..."
+                      : "Type your answer..."
+                  }
                   value={inputValue}
                   onChange={(e) => setInputValue(e.target.value)}
-                  disabled={isLoading}
+                  disabled={isLoading || isCallActive}
                 />
                 <button
                   type="button"
                   className="btn-secondary"
-                  onClick={handleVoiceClick}
-                  disabled={isMicActive}
+                  onClick={handleVoiceButtonClick}
+                  disabled={isLoading || isCallActive}
                 >
                   Voice
                 </button>
                 <button
                   type="submit"
                   className="btn-primary"
-                  disabled={isLoading || !inputValue.trim()}
+                  disabled={isLoading || isCallActive || !inputValue.trim()}
                 >
                   Send
                 </button>

@@ -142,3 +142,41 @@ Fields:
 
 If a turn is cancelled, interrupted before completion, or fails in Groq, **no**
 `set_field_value` actions are dispatched for that turn.
+
+## 4. Session Creation (`POST /voice/session`)
+
+The extension asks the Divine backend to create a Voqalize session:
+
+```json
+{ "fields": [ /* validated FormField[] array */ ] }
+```
+
+The backend refuses sensitive/invalid schemas before calling
+`POST https://signal.voqalize.com/api/v1/sessions.connect` with
+`Authorization: Bearer <VOQALIZE_AGENT_SECRET>`:
+
+```json
+{
+  "agent_id": "<VOQALIZE_AGENT_ID>",
+  "config": { "record": false },
+  "init": { "fields": [ /* FormField[] */ ] }
+}
+```
+
+`config.record: false` disables session recording (explicitly supported by
+Voqalize `sessions.connect`). The backend returns the Voqalize response
+unchanged.
+
+## 5. Dependent Fields (`State` → `City`) During a Voice Call
+
+Because `on_rtvi` cannot speak or open a turn in Voqalize, after the extension
+fills a field via `set_field_value` and rescans the page:
+
+1. It always sends `sendUIEvent("fields_updated", { fields })` so the brain
+   receives the updated schema (including newly unlocked `City` options).
+2. If a field transitioned from `disabled: true` → `disabled: false` or a
+   `select` gained options (and required fields remain unanswered), the
+   extension sends one documented `client.sendText(...)` turn once the bot
+   finishes speaking (`RTVIEvent.BotStoppedSpeaking`), prompting the brain to
+   ask for the newly available field without staying silent or interrupting its
+   own reply. At most one automatic follow-up fires per fill batch.

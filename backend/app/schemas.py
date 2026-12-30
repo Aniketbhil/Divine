@@ -51,6 +51,18 @@ class ChatMessage(BaseModel):
     content: str = Field(max_length=2000)
 
 
+def _validate_unique_non_blank_fields(fields: list[FormField]) -> list[FormField]:
+    seen: set[str] = set()
+    for field in fields:
+        cid = canonical_field_id(field)
+        if not cid:
+            raise ValueError("Field id must not be blank.")
+        if cid in seen:
+            raise ValueError(f"Duplicate field id: {cid!r}")
+        seen.add(cid)
+    return fields
+
+
 class InterviewTurnRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -62,15 +74,18 @@ class InterviewTurnRequest(BaseModel):
     @field_validator("fields")
     @classmethod
     def validate_field_ids(cls, fields: list[FormField]) -> list[FormField]:
-        seen: set[str] = set()
-        for field in fields:
-            cid = canonical_field_id(field)
-            if not cid:
-                raise ValueError("Field id must not be blank.")
-            if cid in seen:
-                raise ValueError(f"Duplicate field id: {cid!r}")
-            seen.add(cid)
-        return fields
+        return _validate_unique_non_blank_fields(fields)
+
+
+class VoiceSessionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    fields: list[FormField] = Field(min_length=1, max_length=100)
+
+    @field_validator("fields")
+    @classmethod
+    def validate_field_ids(cls, fields: list[FormField]) -> list[FormField]:
+        return _validate_unique_non_blank_fields(fields)
 
 
 class ExtractedAnswer(BaseModel):

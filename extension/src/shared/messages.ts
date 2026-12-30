@@ -24,6 +24,12 @@ export interface FormField {
 
 export const GET_FORM_FIELDS_MESSAGE = "GET_FORM_FIELDS";
 export const FILL_FORM_FIELDS_MESSAGE = "FILL_FORM_FIELDS";
+export const FORM_FIELDS_CHANGED_MESSAGE = "FORM_FIELDS_CHANGED";
+
+export interface FormFieldsChangedMessage {
+  type: typeof FORM_FIELDS_CHANGED_MESSAGE;
+  fields: FormField[];
+}
 
 export interface GetFormFieldsRequest {
   type: typeof GET_FORM_FIELDS_MESSAGE;

@@ -9,11 +9,13 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   FILL_FORM_FIELDS_MESSAGE,
+  FORM_FIELDS_CHANGED_MESSAGE,
   GET_FORM_FIELDS_MESSAGE,
   type FillFieldResult,
   type FormField,
 } from "../shared/messages";
 import App from "./App";
+import { RTVIEvent, type VoiceClientAdapter } from "./voiceClient";
 
 const INITIAL_FIELDS: FormField[] = [
   {
@@ -563,8 +565,8 @@ describe("Side panel", () => {
     ).toHaveLength(1);
   });
 
-  it("opens mic-permission.html when permission is not granted and never requests mic automatically", async () => {
-    const mock = setupChromeMock({ getFieldsSequence: [INITIAL_FIELDS] });
+  it("requires voice consent before calling /voice/session or connecting, and redirects when mic permission is not granted", async () => {
+    setupChromeMock({ getFieldsSequence: [INITIAL_FIELDS] });
     const createTab = vi.fn(async () => ({ id: 99 }));
     const getURL = vi.fn(
       (path: string) => `chrome-extension://test-id/${path}`,
@@ -572,112 +574,229 @@ describe("Side panel", () => {
     Object.assign(chrome.tabs, { create: createTab });
     Object.assign(chrome, { runtime: { getURL } });
 
-    const getUserMedia = vi.fn();
-    const permQuery = vi
-      .fn()
-      .mockResolvedValueOnce({ state: "prompt" })
-      .mockResolvedValueOnce({ state: "denied" });
+    const permQuery = vi.fn().mockResolvedValueOnce({ state: "prompt" });
     vi.stubGlobal("navigator", {
-      mediaDevices: { getUserMedia },
       permissions: { query: permQuery },
     });
 
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValueOnce(
-        mockJsonResponse({
-          answers: [],
-          assistant_message: "Which state?",
-          missing_required: ["state", "city"],
-          done: false,
-        }),
-      ),
+    const fetchSpy = vi.fn().mockResolvedValueOnce(
+      mockJsonResponse({
+        answers: [],
+        assistant_message: "Which state?",
+        missing_required: ["state", "city"],
+        done: false,
+      }),
     );
+    vi.stubGlobal("fetch", fetchSpy);
 
-    render(<App />);
+    const voiceFactory = vi.fn();
+    render(<App voiceClientFactory={voiceFactory} />);
     fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
     await screen.findByText("Which state?");
-    expect(getUserMedia).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Voice" }));
+    expect(
+      await screen.findByText(/sends your audio to Voqalize/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/processed by Groq/i)).toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(voiceFactory).not.toHaveBeenCalled();
+
+    // Cancel does nothing.
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(createTab).not.toHaveBeenCalled();
+
+    // Accepting voice consent without mic permission opens mic-permission.html and does not start a session.
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start call" }));
     await waitFor(() => {
       expect(createTab).toHaveBeenCalledWith({
         url: "chrome-extension://test-id/mic-permission.html",
       });
     });
-    expect(getUserMedia).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Voice" }));
-    expect(
-      await screen.findByText(/chrome:\/\/settings\/content\/microphone/i),
-    ).toBeInTheDocument();
-    expect(createTab).toHaveBeenCalledTimes(2);
-    expect(mock.sendMessage).toHaveBeenCalled();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(voiceFactory).not.toHaveBeenCalled();
   });
 
-  it("starts a live mic test when granted and stops all tracks on Stop, reset, and unmount", async () => {
-    const mock = setupChromeMock({ getFieldsSequence: [INITIAL_FIELDS] });
-    const stopA = vi.fn();
-    const stopB = vi.fn();
-    const stopC = vi.fn();
-    const getUserMedia = vi
-      .fn()
-      .mockResolvedValueOnce({ getTracks: () => [{ stop: stopA }] })
-      .mockResolvedValueOnce({ getTracks: () => [{ stop: stopB }] })
-      .mockResolvedValueOnce({ getTracks: () => [{ stop: stopC }] });
+  it("handles voice call transcripts, set_field_value, fields_updated, State->City follow-up, and disconnects on Stop/tab switch/unmount", async () => {
+    const handlers = new Map<string, (...args: unknown[]) => void>();
+    const fakeClient: VoiceClientAdapter = {
+      connect: vi.fn(async (params: unknown) => {
+        const webrtc = (params as { webrtc_request_params: { headers: Headers } })
+          .webrtc_request_params;
+        expect(webrtc.headers).toBeInstanceOf(Headers);
+        handlers.get(RTVIEvent.BotReady)?.();
+      }),
+      disconnectBot: vi.fn(),
+      disconnect: vi.fn(async () => {}),
+      sendUIEvent: vi.fn(),
+      sendText: vi.fn(async () => {}),
+      on: vi.fn((event, handler) => {
+        handlers.set(event, handler);
+      }),
+      off: vi.fn(),
+    };
+
+    const runtimeListeners: Array<
+      (msg: unknown, sender: { tab?: { id?: number } }) => void
+    > = [];
+    const mock = setupChromeMock({
+      getFieldsSequence: [
+        INITIAL_FIELDS, // mount
+        INITIAL_FIELDS, // before text turn 1
+        INITIAL_FIELDS, // before /voice/session
+        UNLOCKED_CITY_FIELDS, // after filling state
+      ],
+    });
+    Object.assign(chrome, {
+      runtime: {
+        onMessage: {
+          addListener: vi.fn(
+            (fn: (msg: unknown, sender: { tab?: { id?: number } }) => void) => {
+              runtimeListeners.push(fn);
+            },
+          ),
+          removeListener: vi.fn(),
+        },
+      },
+    });
     vi.stubGlobal("navigator", {
-      mediaDevices: { getUserMedia },
       permissions: { query: vi.fn().mockResolvedValue({ state: "granted" }) },
     });
 
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockImplementation(async () =>
-        mockJsonResponse({
-          answers: [],
-          assistant_message: "Which state?",
-          missing_required: ["state", "city"],
-          done: false,
-        }),
-      ),
-    );
+    const fetchSpy = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes("/voice/session")) {
+        return mockJsonResponse({
+          webrtc_request_params: {
+            endpoint: "https://node.voqalize.test/webrtc",
+            headers: { Authorization: "Bearer sess-tok" },
+          },
+          session_id: "sess_1",
+        });
+      }
+      return mockJsonResponse({
+        answers: [],
+        assistant_message: "Which state?",
+        missing_required: ["state", "city"],
+        done: false,
+      });
+    });
+    vi.stubGlobal("fetch", fetchSpy);
 
-    const { unmount } = render(<App />);
+    const { unmount } = render(<App voiceClientFactory={() => fakeClient} />);
     fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
     await screen.findByText("Which state?");
 
-    // 1. Start and Stop button releases tracks.
     fireEvent.click(screen.getByRole("button", { name: "Voice" }));
-    expect(
-      await screen.findByRole("meter", { name: "Microphone input level" }),
-    ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
-    expect(stopA).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Start call" }));
 
-    // 2. Conversation reset (tab switch) releases tracks.
+    expect(
+      await screen.findByText("Voice call connected"),
+    ).toBeInTheDocument();
+    // Text chat input is disabled while voice call is active.
+    expect(screen.getByLabelText("Your reply")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+
+    // Live transcripts appear in chat.
+    act(() => {
+      handlers.get(RTVIEvent.UserTranscript)?.({
+        text: "Maharashtra",
+        final: false,
+        timestamp: "",
+        user_id: "u1",
+      });
+    });
+    expect(screen.getByText("Maharashtra")).toBeInTheDocument();
+
+    act(() => {
+      handlers.get(RTVIEvent.UserTranscript)?.({
+        text: "I live in Maharashtra.",
+        final: true,
+        timestamp: "",
+        user_id: "u1",
+      });
+      handlers.get(RTVIEvent.BotStartedSpeaking)?.();
+      handlers.get(RTVIEvent.BotTranscript)?.({ text: "Got Maharashtra." });
+    });
+
+    // Unknown field_id is ignored.
+    act(() => {
+      handlers.get(RTVIEvent.UICommand)?.({
+        command: "set_field_value",
+        payload: { field_id: "portal-password", value: "nope" },
+      });
+    });
+    expect(mock.sendMessage).not.toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({
+        type: FILL_FORM_FIELDS_MESSAGE,
+        entries: [{ fieldId: "portal-password", value: "nope" }],
+      }),
+    );
+
+    // Valid set_field_value fills State, rescans, sends fields_updated, and queues follow-up until bot stops speaking.
+    act(() => {
+      handlers.get(RTVIEvent.UICommand)?.({
+        command: "set_field_value",
+        payload: { field_id: "state", value: "Maharashtra" },
+      });
+    });
+
+    await waitFor(() => {
+      expect(fakeClient.sendUIEvent).toHaveBeenCalledWith("fields_updated", {
+        fields: UNLOCKED_CITY_FIELDS,
+      });
+    });
+    expect(fakeClient.sendText).not.toHaveBeenCalled();
+
+    // Once bot stops speaking, transcript flushes and queued City follow-up sends.
+    act(() => {
+      handlers.get(RTVIEvent.BotStoppedSpeaking)?.();
+    });
+    expect(await screen.findByText("Got Maharashtra.")).toBeInTheDocument();
+    expect(fakeClient.sendText).toHaveBeenCalledTimes(1);
+    expect(fakeClient.sendText).toHaveBeenCalledWith(
+      expect.stringContaining("City"),
+    );
+
+    // User editing the form triggers fields_updated with schema only (no values).
+    act(() => {
+      runtimeListeners.forEach((fn) =>
+        fn(
+          { type: FORM_FIELDS_CHANGED_MESSAGE, fields: UNLOCKED_CITY_FIELDS },
+          { tab: { id: 1 } },
+        ),
+      );
+    });
+    expect(fakeClient.sendUIEvent).toHaveBeenCalledTimes(2);
+
+    // Stop disconnects call and re-enables text chat.
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(fakeClient.disconnectBot).toHaveBeenCalledTimes(1);
+    expect(fakeClient.disconnect).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText("Your reply")).not.toBeDisabled();
+
+    // Tab switch ends an active call.
     fireEvent.click(screen.getByRole("button", { name: "Voice" }));
-    await screen.findByRole("meter", { name: "Microphone input level" });
+    await screen.findByText("Voice call connected");
     act(() => {
       mock.triggerTabSwitch(2);
     });
-    expect(stopB).toHaveBeenCalledTimes(1);
+    expect(fakeClient.disconnectBot).toHaveBeenCalledTimes(2);
 
-    // 3. Unmount (panel close) releases tracks.
+    // Unmount ends an active call.
     fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
     await screen.findByText("Which state?");
     fireEvent.click(screen.getByRole("button", { name: "Voice" }));
-    await screen.findByRole("meter", { name: "Microphone input level" });
+    await screen.findByText("Voice call connected");
     unmount();
-    expect(stopC).toHaveBeenCalledTimes(1);
+    expect(fakeClient.disconnectBot).toHaveBeenCalledTimes(3);
   });
 
-  it("shows clear mic errors without breaking text chat", async () => {
+  it("shows clear voice error when /voice/session fails without breaking text chat", async () => {
     setupChromeMock({ getFieldsSequence: [INITIAL_FIELDS] });
-    const getUserMedia = vi
-      .fn()
-      .mockRejectedValueOnce(new DOMException("Busy", "NotReadableError"));
     vi.stubGlobal("navigator", {
-      mediaDevices: { getUserMedia },
       permissions: { query: vi.fn().mockResolvedValue({ state: "granted" }) },
     });
 
@@ -690,6 +809,9 @@ describe("Side panel", () => {
           missing_required: ["state", "city"],
           done: false,
         }),
+      )
+      .mockResolvedValueOnce(
+        mockJsonResponse({ detail: "VOQALIZE_AGENT_SECRET is missing." }, 503),
       )
       .mockResolvedValueOnce(
         mockJsonResponse({
@@ -706,7 +828,10 @@ describe("Side panel", () => {
     await screen.findByText("Which state?");
 
     fireEvent.click(screen.getByRole("button", { name: "Voice" }));
-    expect(await screen.findByText(/already in use/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Start call" }));
+    expect(
+      await screen.findByText("VOQALIZE_AGENT_SECRET is missing."),
+    ).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Your reply"), {
       target: { value: "Hello via text" },

@@ -116,3 +116,60 @@ export async function postInterviewTurn(
 
   return data as InterviewTurnResponse;
 }
+
+export async function postVoiceSession(
+  fields: FormField[],
+): Promise<Record<string, unknown>> {
+  let response: Response;
+  try {
+    response = await fetch(`${BACKEND_URL}/voice/session`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fields }),
+    });
+  } catch {
+    throw new InterviewApiError(
+      "Cannot reach the backend to start a voice call. Make sure it is running.",
+    );
+  }
+
+  if (!response.ok) {
+    let detail: string | undefined;
+    try {
+      const errorBody = (await response.json()) as { detail?: unknown };
+      if (typeof errorBody?.detail === "string") {
+        detail = errorBody.detail;
+      }
+    } catch {
+      detail = undefined;
+    }
+
+    if (response.status === 504) {
+      throw new InterviewApiError(
+        detail ?? "Voice session request timed out. Please try again.",
+        504,
+      );
+    }
+    throw new InterviewApiError(
+      detail ?? `Could not start voice call (HTTP ${response.status}).`,
+      response.status,
+    );
+  }
+
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch {
+    throw new InterviewApiError(
+      "Received invalid voice session params from the backend.",
+    );
+  }
+
+  if (typeof data !== "object" || data === null || Array.isArray(data)) {
+    throw new InterviewApiError(
+      "Received invalid voice session params from the backend.",
+    );
+  }
+
+  return data as Record<string, unknown>;
+}

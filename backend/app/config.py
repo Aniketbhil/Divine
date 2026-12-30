@@ -18,7 +18,10 @@ class Settings(BaseSettings):
     groq_timeout_seconds: float = 30.0
     min_answer_confidence: float = 0.7
     voqalize_agent_secret: str = ""
+    voqalize_agent_id: str = ""
     voqalize_cortex_url: str = ""
+    voqalize_signal_url: str = "https://signal.voqalize.com/api/v1/sessions.connect"
+    voqalize_timeout_seconds: float = 15.0
     voice_sample_form: bool = False
 
 
