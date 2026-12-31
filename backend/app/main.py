@@ -1,5 +1,6 @@
+import asyncio
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
@@ -25,9 +26,12 @@ from app.security import (
     RateLimitExceededError,
     verify_bearer_token,
 )
+from app.voice.interview_brain import run_voice_brain
 from app.voice_session import HttpPostFn, VoiceSessionError, create_voice_session
 
 logger = logging.getLogger(__name__)
+
+VoiceBrainRunner = Callable[[Settings], Coroutine[Any, Any, None]]
 
 __all__ = [
     "COMPLETION_MESSAGE",
@@ -77,18 +81,59 @@ def require_access_key(
     return bucket_id
 
 
-def create_app(settings_override: Settings | None = None) -> FastAPI:
+def create_app(
+    settings_override: Settings | None = None,
+    voice_brain_runner: VoiceBrainRunner | None = None,
+) -> FastAPI:
     boot_settings = (
         settings_override if settings_override is not None else get_settings()
     )
     validate_production_settings(boot_settings)
+    runner = voice_brain_runner if voice_brain_runner is not None else run_voice_brain
+    brain_state: dict[str, Any] = {"enabled": False, "status": "disabled"}
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        validate_production_settings(
+        active_settings = (
             settings_override if settings_override is not None else get_settings()
         )
-        yield
+        validate_production_settings(active_settings)
+
+        brain_task: asyncio.Task[None] | None = None
+        if active_settings.run_voice_brain:
+            brain_state["enabled"] = True
+            brain_state["status"] = "running"
+
+            async def _supervise_brain() -> None:
+                try:
+                    await runner(active_settings)
+                except asyncio.CancelledError:
+                    brain_state["status"] = "stopped"
+                    raise
+                except Exception as exc:  # noqa: BLE001 - isolate background brain failure
+                    brain_state["status"] = "failed"
+                    logger.error(
+                        "Voice brain failed with error type=%s", type(exc).__name__
+                    )
+                else:
+                    brain_state["status"] = "stopped"
+
+            brain_task = asyncio.create_task(_supervise_brain(), name="voice-brain")
+        else:
+            brain_state["enabled"] = False
+            brain_state["status"] = "disabled"
+
+        try:
+            yield
+        finally:
+            if brain_task is not None:
+                brain_task.cancel()
+                try:
+                    await brain_task
+                except asyncio.CancelledError:
+                    pass
+                if brain_state["status"] == "running":
+                    brain_state["status"] = "stopped"
 
     is_prod = boot_settings.is_production
     fastapi_app = FastAPI(
@@ -98,6 +143,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         openapi_url=None if is_prod else "/openapi.json",
         lifespan=lifespan,
     )
+    fastapi_app.state.voice_brain = brain_state
 
     if settings_override is not None:
         fastapi_app.dependency_overrides[get_settings] = lambda: settings_override
@@ -152,7 +198,11 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
 
     @fastapi_app.get("/health")
     def _health() -> dict[str, str]:
-        return {"status": "ok"}
+        if not brain_state["enabled"]:
+            return {"status": "ok"}
+        brain_status = brain_state["status"]
+        overall = "degraded" if brain_status == "failed" else "ok"
+        return {"status": overall, "voice_brain": brain_status}
 
     @fastapi_app.post("/interview/turn", response_model=InterviewTurnResponse)
     def _interview_turn(

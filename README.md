@@ -52,6 +52,18 @@ uv run python -m app.voice.interview_brain
 
 See [docs/voice-protocol.md](docs/voice-protocol.md) for the `session.init`, `fields_updated`, and `set_field_value` message formats.
 
+### Docker
+
+Build and run the backend container (single uvicorn worker, non-root user, reads `PORT` with default `8000`):
+
+```bash
+cd backend
+docker build -t divine-backend .
+docker run --rm -p 8000:8000 --env-file .env -e RUN_VOICE_BRAIN=false divine-backend
+```
+
+Set `RUN_VOICE_BRAIN=true` to run the Voqalize voice brain inside FastAPI's lifespan instead of as a separate process. If the brain fails, `/health` reports `{"status": "degraded", "voice_brain": "failed"}` without exposing error details.
+
 ## Extension
 
 ### Install

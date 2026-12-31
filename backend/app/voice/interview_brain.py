@@ -316,30 +316,36 @@ def get_missing_voice_settings(settings: Settings) -> list[str]:
     return missing
 
 
-async def main(settings: Settings | None = None) -> None:
-    resolved = settings if settings is not None else get_settings()
-    validate_production_settings(resolved)
-    missing = get_missing_voice_settings(resolved)
+async def run_voice_brain(settings: Settings) -> None:
+    validate_production_settings(settings)
+    missing = get_missing_voice_settings(settings)
     if missing:
         names = ", ".join(missing)
-        print(
+        raise ValueError(
             f"Missing required setting(s): {names}. "
-            "Set them in backend/.env or your environment and try again.",
-            file=sys.stderr,
+            "Set them in backend/.env or your environment and try again."
         )
-        raise SystemExit(1)
 
     groq_client = Groq(
-        api_key=resolved.groq_api_key.strip(),
-        timeout=resolved.groq_timeout_seconds,
+        api_key=settings.groq_api_key.strip(),
+        timeout=settings.groq_timeout_seconds,
     )
 
     await serve(
-        lambda: InterviewBrain(settings=resolved, groq_client=groq_client),
+        lambda: InterviewBrain(settings=settings, groq_client=groq_client),
         version="0.1.0",
-        cortex_url=resolved.voqalize_cortex_url.strip(),
-        api_key=resolved.voqalize_agent_secret.strip(),
+        cortex_url=settings.voqalize_cortex_url.strip(),
+        api_key=settings.voqalize_agent_secret.strip(),
     )
+
+
+async def main(settings: Settings | None = None) -> None:
+    resolved = settings if settings is not None else get_settings()
+    try:
+        await run_voice_brain(resolved)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(1) from exc
 
 
 if __name__ == "__main__":

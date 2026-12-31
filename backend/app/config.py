@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     voqalize_signal_url: str = "https://signal.voqalize.com/api/v1/sessions.connect"
     voqalize_timeout_seconds: float = 15.0
     voice_sample_form: bool = False
+    run_voice_brain: bool = False
     voice_idle_timeout_ms: int = 120_000
     voice_max_call_seconds: float = 600.0
 
